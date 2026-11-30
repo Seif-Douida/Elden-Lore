@@ -30,3 +30,12 @@ backend/eval/results/
 router_output.txt
 pipeline_output.txt
 
+# Development docs — local-only context for the maintainer + coding agents; never committed
+/CLAUDE.md
+/CLAUDE.local.md
+/Project_status.md
+/dev-docs/
+frontend/CLAUDE.md
+frontend/AGENTS.md
+.claude/settings.local.json
+

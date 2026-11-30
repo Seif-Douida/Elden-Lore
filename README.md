@@ -89,8 +89,8 @@ You need **[uv](https://docs.astral.sh/uv/)** (Python), **Node 20+**, **Docker**
 ### 1. Clone & configure
 
 ```bash
-git clone https://github.com/<you>/elden-path.git
-cd elden-path
+git clone https://github.com/Seif-Douida/Elden-Lore.git
+cd Elden-Lore
 cp .env.example .env      # then fill in GOOGLE_API_KEY (minimum)
 ```
 
