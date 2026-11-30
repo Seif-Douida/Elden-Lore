@@ -78,7 +78,7 @@ def _event_stream(pipeline: Pipeline, generator: Generator,
         log.info("chat.done", extra={"fields": {**stats, "question": question[:200]}})
         yield _sse("done", {"stats": stats})
     except Exception:
-        log.exception("error while streaming answer")
+        log.exception("chat.error", extra={"fields": {"stage": "stream"}})
         yield _sse("error", {"message": "Generation failed. Please try again."})
 
 

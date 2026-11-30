@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # uv.lock pins the CUDA torch build (local GPU embedding). Tests never import
+  # torch, so skip it and its GPU-only dependencies: several GB per run.
+  UV_SKIP_GPU: >-
+    --no-install-package torch --no-install-package triton
+    --no-install-package nvidia-cublas-cu12 --no-install-package nvidia-cuda-cupti-cu12
+    --no-install-package nvidia-cuda-nvrtc-cu12 --no-install-package nvidia-cuda-runtime-cu12
+    --no-install-package nvidia-cudnn-cu12 --no-install-package nvidia-cufft-cu12
+    --no-install-package nvidia-curand-cu12 --no-install-package nvidia-cusolver-cu12
+    --no-install-package nvidia-cusparse-cu12 --no-install-package nvidia-nccl-cu12
+    --no-install-package nvidia-nvjitlink-cu12 --no-install-package nvidia-nvtx-cu12
+  UV_NO_SYNC: "1" # `uv run` must not re-sync (it would pull torch back in)
+  UV_VERSION: "0.12.19"
+
+jobs:
+  backend:
+    name: Backend (ruff + unit tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+      - run: pip install "uv==${UV_VERSION}"
+      - run: uv sync --frozen $UV_SKIP_GPU
+      - name: Ruff (test code; the rest of the tree follows in a mechanical PR)
+        run: |
+          uv run ruff check tests
+          uv run ruff format --check tests
+      - run: uv run pytest
+
+  integration:
+    name: Backend integration (real Qdrant)
+    runs-on: ubuntu-latest
+    services:
+      qdrant:
+        image: qdrant/qdrant:v1.16.1 # same version as docker-compose.yml
+        ports: ["6333:6333"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+      - run: pip install "uv==${UV_VERSION}"
+      - run: uv sync --frozen $UV_SKIP_GPU
+      - name: Wait for Qdrant
+        run: for i in $(seq 30); do curl -sf localhost:6333/healthz && exit 0; sleep 2; done; exit 1
+      - run: uv run pytest -m integration
+
+  frontend:
+    name: Frontend (lint, unit, build, e2e)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      # The e2e suite mocks this origin; NEXT_PUBLIC_* is inlined at build time.
+      NEXT_PUBLIC_API_URL: http://localhost:3999
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build # includes the TypeScript check
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: frontend/playwright-report
+          retention-days: 7

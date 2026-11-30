@@ -169,9 +169,20 @@ async def conversation_chat(
         t0 = time.perf_counter()
         # Offload the blocking router+retrieval off the event loop so concurrent
         # users don't serialize behind each other.
-        result = await run_in_threadpool(
-            pipeline.run, body.question, history=history, k=body.k
-        )
+        # The 200 + SSE headers are already sent once this generator runs, so a
+        # routing/retrieval failure (all router tiers down, Qdrant unreachable) must
+        # become an SSE `error` event, not an exception that silently drops the stream.
+        try:
+            result = await run_in_threadpool(
+                pipeline.run, body.question, history=history, k=body.k
+            )
+        except Exception:
+            log.exception("chat.error", extra={"fields": {
+                "stage": "pipeline", "conv_id": str(conv_id),
+                "total_ms": int((time.perf_counter() - t0) * 1000),
+            }})
+            yield _sse("error", {"message": "Something went wrong. Please try again."})
+            return
         # tone: explicit override → else router's pick
         if body.tone:
             result.decision.tone = body.tone
@@ -217,8 +228,8 @@ async def conversation_chat(
             }})
             yield _sse("done", {"stats": stats})
         except Exception:
-            log.exception("generation failed mid-stream",
-                          extra={"fields": {"conv_id": str(conv_id)}})
+            log.exception("chat.error",
+                          extra={"fields": {"stage": "generation", "conv_id": str(conv_id)}})
             # still persist whatever was produced, marked partial
             if parts:
                 await repo.add_message(

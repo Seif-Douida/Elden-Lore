@@ -288,11 +288,12 @@ the best match, return {"indices": {"Radahn": 2}}."""
 # ── Router ────────────────────────────────────────────────────────────────────
 
 class Router:
-    def __init__(self) -> None:
+    def __init__(self, call1=None, call2=None, resolver: Optional[EntityResolver] = None) -> None:
         # Per-tier structured output: Gemma via JSON mode, NIM via function-calling.
-        self._call1 = get_structured_llm(RouterDecision)
-        self._call2 = get_structured_llm(EntityChoice)
-        self._resolver = EntityResolver()
+        # Arguments are optional injection points for tests (fake LLMs / resolver).
+        self._call1 = call1 if call1 is not None else get_structured_llm(RouterDecision)
+        self._call2 = call2 if call2 is not None else get_structured_llm(EntityChoice)
+        self._resolver = resolver if resolver is not None else EntityResolver()
 
     def route(self, question: str, history: Optional[str] = None) -> ResolvedDecision:
         # ── Call 1: extract + route ──────────────────────────────────────────

@@ -162,19 +162,27 @@ class RetrievedChunk:
 class Retriever:
     """Bi-encoder search + payload filters + optional structured boost."""
 
-    def __init__(self) -> None:
-        from sentence_transformers import SentenceTransformer
-        from qdrant_client import QdrantClient
-
-        self._device = _select_device()
-        self._model = SentenceTransformer(EMBED_MODEL, device=self._device)
-        self._client = QdrantClient(
-            host=QDRANT_HOST,
-            port=QDRANT_PORT,
-            api_key=QDRANT_API_KEY,
-            https=QDRANT_HTTPS,
-            check_compatibility=False,
-        )
+    def __init__(self, model=None, client=None, collection: Optional[str] = None) -> None:
+        """All arguments are optional injection points (tests pass fakes / a
+        throwaway collection); the defaults are the production wiring."""
+        self._collection = collection or COLLECTION
+        if model is None:
+            from sentence_transformers import SentenceTransformer
+            self._device = _select_device()
+            self._model = SentenceTransformer(EMBED_MODEL, device=self._device)
+        else:
+            self._device = "injected"
+            self._model = model
+        if client is None:
+            from qdrant_client import QdrantClient
+            client = QdrantClient(
+                host=QDRANT_HOST,
+                port=QDRANT_PORT,
+                api_key=QDRANT_API_KEY,
+                https=QDRANT_HTTPS,
+                check_compatibility=False,
+            )
+        self._client = client
 
     # ── query embedding ──────────────────────────────────────────────────────
     def embed_query(self, query: str):
@@ -291,7 +299,7 @@ class Retriever:
         fetched = 0
         while True:
             points, offset = self._client.scroll(
-                collection_name=COLLECTION,
+                collection_name=self._collection,
                 scroll_filter=qfilter,
                 with_payload=["title"],
                 with_vectors=False,
@@ -338,7 +346,7 @@ class Retriever:
         fetched = 0
         while True:
             points, offset = self._client.scroll(
-                collection_name=COLLECTION, scroll_filter=qfilter,
+                collection_name=self._collection, scroll_filter=qfilter,
                 with_payload=["title", facet], with_vectors=False,
                 limit=256, offset=offset,
             )
@@ -420,7 +428,7 @@ class Retriever:
         limit = fetch_k if any_boost else k
 
         result = self._client.query_points(
-            collection_name=COLLECTION,
+            collection_name=self._collection,
             query=vector,
             limit=limit,
             query_filter=qfilter,

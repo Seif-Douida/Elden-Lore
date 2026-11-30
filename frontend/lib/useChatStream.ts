@@ -16,9 +16,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { API_URL } from "./api";
-import type {
-  Tone, Source, EntityImage, MetaEvent, TokenEvent, SourcesEvent, ImagesEvent,
-} from "./types";
+import { handleEvent, parseFrame, splitFrames } from "./sse";
+import type { Tone, Source, EntityImage } from "./types";
 
 export interface StreamState {
   streaming: boolean;
@@ -41,22 +40,6 @@ const INITIAL: StreamState = {
 // Characters revealed per animation frame (~60fps). Higher = faster reveal.
 const CHARS_PER_FRAME = 3;
 
-interface ParsedEvent {
-  event: string;
-  data: string;
-}
-
-function parseFrame(frame: string): ParsedEvent | null {
-  let event = "message";
-  const dataLines: string[] = [];
-  for (const line of frame.split("\n")) {
-    if (line.startsWith("event:")) event = line.slice(6).trim();
-    else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
-  }
-  if (dataLines.length === 0) return null;
-  return { event, data: dataLines.join("\n") };
-}
-
 export function useChatStream() {
   const [state, setState] = useState<StreamState>(INITIAL);
 
@@ -67,6 +50,7 @@ export function useChatStream() {
   const rafRef = useRef<number | null>(null);
   const streamDoneRef = useRef(false); // network finished?
   const onDoneRef = useRef<(() => void) | null>(null);
+  const onErrorRef = useRef<((message: string) => void) | null>(null);
   // Sources/images are received mid-stream but should only appear once the
   // text has finished revealing, so they don't pop in above half-typed text.
   const pendingSourcesRef = useRef<Source[]>([]);
@@ -79,16 +63,20 @@ export function useChatStream() {
     }
   }, []);
 
+  // The loop re-schedules itself through a ref: a callback can't reference its
+  // own const binding during declaration (react-hooks/immutability).
+  const tickRef = useRef<() => void>(() => {});
+
   const tick = useCallback(() => {
     const target = targetRef.current;
     if (revealedRef.current < target.length) {
       revealedRef.current = Math.min(target.length, revealedRef.current + CHARS_PER_FRAME);
       const shown = target.slice(0, revealedRef.current);
       setState((s) => ({ ...s, text: shown }));
-      rafRef.current = requestAnimationFrame(tick);
+      rafRef.current = requestAnimationFrame(() => tickRef.current());
     } else if (!streamDoneRef.current) {
       // Caught up but more may arrive — keep polling lightly.
-      rafRef.current = requestAnimationFrame(tick);
+      rafRef.current = requestAnimationFrame(() => tickRef.current());
     } else {
       // Fully revealed AND stream finished → reveal sources/images, then settle.
       stopRaf();
@@ -102,6 +90,10 @@ export function useChatStream() {
       onDoneRef.current = null;
     }
   }, [stopRaf]);
+
+  useEffect(() => {
+    tickRef.current = tick;
+  }, [tick]);
 
   const reset = useCallback(() => {
     stopRaf();
@@ -117,7 +109,13 @@ export function useChatStream() {
     async (
       conversationId: string,
       question: string,
-      opts?: { k?: number; tone?: Tone; onDone?: () => void }
+      opts?: {
+        k?: number;
+        tone?: Tone;
+        onDone?: () => void;
+        // Called instead of onDone when the stream fails; the error stays in state.
+        onError?: (message: string) => void;
+      }
     ) => {
       abortRef.current?.abort();
       const ac = new AbortController();
@@ -131,7 +129,19 @@ export function useChatStream() {
       pendingSourcesRef.current = [];
       pendingImagesRef.current = [];
       onDoneRef.current = opts?.onDone ?? null;
+      onErrorRef.current = opts?.onError ?? null;
       setState({ ...INITIAL, streaming: true });
+
+      // A failed stream must END the reveal loop: left running, its next frame
+      // fires onDone, whose reset() wiped the error one frame after it appeared.
+      const fail = (message: string) => {
+        streamDoneRef.current = true;
+        stopRaf();
+        onDoneRef.current = null;
+        setState((s) => ({ ...s, streaming: false, error: message }));
+        onErrorRef.current?.(message);
+        onErrorRef.current = null;
+      };
 
       // start the reveal loop
       rafRef.current = requestAnimationFrame(tick);
@@ -153,16 +163,14 @@ export function useChatStream() {
         const decoder = new TextDecoder();
         let buffer = "";
 
-        // eslint-disable-next-line no-constant-condition
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
           buffer += decoder.decode(value, { stream: true });
 
-          let idx: number;
-          while ((idx = buffer.indexOf("\n\n")) !== -1) {
-            const frame = buffer.slice(0, idx);
-            buffer = buffer.slice(idx + 2);
+          const { frames, rest } = splitFrames(buffer);
+          buffer = rest;
+          for (const frame of frames) {
             const parsed = parseFrame(frame);
             if (!parsed) continue;
             handleEvent(parsed, {
@@ -170,10 +178,7 @@ export function useChatStream() {
               setMeta: (tone) => setState((s) => ({ ...s, tone })),
               setSources: (sources) => { pendingSourcesRef.current = sources; },
               setImages: (images) => { pendingImagesRef.current = images; },
-              setError: (message) => {
-                streamDoneRef.current = true;
-                setState((s) => ({ ...s, streaming: false, error: message }));
-              },
+              setError: fail,
               markDone: () => { streamDoneRef.current = true; },
             });
           }
@@ -183,10 +188,7 @@ export function useChatStream() {
         streamDoneRef.current = true;
       } catch (err: unknown) {
         if ((err as Error).name === "AbortError") return;
-        const message = err instanceof Error ? err.message : "Stream failed";
-        streamDoneRef.current = true;
-        stopRaf();
-        setState((s) => ({ ...s, streaming: false, error: message }));
+        fail(err instanceof Error ? err.message : "Stream failed");
       }
     },
     [tick, stopRaf]
@@ -203,42 +205,4 @@ export function useChatStream() {
   useEffect(() => () => stopRaf(), [stopRaf]);
 
   return { ...state, send, cancel, reset };
-}
-
-interface Handlers {
-  appendText: (t: string) => void;
-  setMeta: (tone: Tone) => void;
-  setSources: (s: Source[]) => void;
-  setImages: (i: EntityImage[]) => void;
-  setError: (m: string) => void;
-  markDone: () => void;
-}
-
-function handleEvent({ event, data }: ParsedEvent, h: Handlers) {
-  let payload: unknown;
-  try {
-    payload = JSON.parse(data);
-  } catch {
-    return;
-  }
-  switch (event) {
-    case "meta":
-      h.setMeta((payload as MetaEvent).tone);
-      break;
-    case "token":
-      h.appendText((payload as TokenEvent).text);
-      break;
-    case "sources":
-      h.setSources((payload as SourcesEvent).sources);
-      break;
-    case "images":
-      h.setImages((payload as ImagesEvent).images);
-      break;
-    case "done":
-      h.markDone();
-      break;
-    case "error":
-      h.setError((payload as { message: string }).message);
-      break;
-  }
 }
