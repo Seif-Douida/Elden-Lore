@@ -31,19 +31,19 @@ from __future__ import annotations
 import argparse
 import json
 import re
-from dataclasses import dataclass, asdict
-from typing import Literal, Optional
+from dataclasses import asdict, dataclass
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from core.llm import get_structured_llm
 from core.entity_resolver import EntityResolver
+from core.llm import get_structured_llm
 
 # Intent values MUST match the retriever's INTENT_PROFILES keys.
-IntentT    = Literal["drops", "strategy", "location", "dialogue", "lore", "quest", "summary"]
+IntentT = Literal["drops", "strategy", "location", "dialogue", "lore", "quest", "summary"]
 ChunkTypeT = Literal["body", "dialogue", "item_desc"]
-CategoryT  = Literal["lore", "item", "boss", "quest", "location"]
-ToneT      = Literal["scholar", "cryptic"]
+CategoryT = Literal["lore", "item", "boss", "quest", "location"]
+ToneT = Literal["scholar", "cryptic"]
 
 # Auto-accept a single shortlist candidate without Call 2 if it's this strong.
 AUTOACCEPT_SCORE = 90.0
@@ -59,11 +59,35 @@ def _norm(s: str) -> str:
 # and drop the thread — the "Yes → please ask a question" bug. This deterministic
 # guard forces retrieval on such turns whenever there IS a conversation to continue,
 # independent of the model's classification.
-_AFFIRM_STARTERS = {"yes", "yeah", "yep", "yup", "sure", "ok", "okay", "please",
-                    "go", "do", "continue", "proceed", "absolutely", "definitely",
-                    "that", "sounds"}
-_AFFIRM_WORDS = _AFFIRM_STARTERS | {"ahead", "it", "for", "on", "good",
-                                    "works", "carry", "thanks", "great"}
+_AFFIRM_STARTERS = {
+    "yes",
+    "yeah",
+    "yep",
+    "yup",
+    "sure",
+    "ok",
+    "okay",
+    "please",
+    "go",
+    "do",
+    "continue",
+    "proceed",
+    "absolutely",
+    "definitely",
+    "that",
+    "sounds",
+}
+_AFFIRM_WORDS = _AFFIRM_STARTERS | {
+    "ahead",
+    "it",
+    "for",
+    "on",
+    "good",
+    "works",
+    "carry",
+    "thanks",
+    "great",
+}
 
 
 def _is_affirmation(text: str) -> bool:
@@ -77,74 +101,76 @@ def _is_affirmation(text: str) -> bool:
     return bool(words) and words[0] in _AFFIRM_STARTERS and all(w in _AFFIRM_WORDS for w in words)
 
 
-def _last_user_turn(history: str) -> Optional[str]:
+def _last_user_turn(history: str) -> str | None:
     """The most recent 'User:' line in the formatted history — a fallback embed
     query when an affirmation has no referent of its own."""
     last = None
     for line in history.splitlines():
         s = line.strip()
         if s.lower().startswith("user:"):
-            last = s[len("user:"):].strip()
+            last = s[len("user:") :].strip()
     return last or None
 
 
 # ── Call 1 schema ─────────────────────────────────────────────────────────────
 
+
 class RouterDecision(BaseModel):
     """Structured plan extracted from the user's question."""
+
     needs_retrieval: bool = Field(
         description="False for greetings/chitchat that need no wiki lookup."
     )
     entity_mentions: list[str] = Field(
         default_factory=list,
         description="Proper nouns the user referenced, VERBATIM as written "
-                    "(keep their spelling, e.g. 'Melania'). Empty if none.",
+        "(keep their spelling, e.g. 'Melania'). Empty if none.",
     )
-    intent: Optional[IntentT] = Field(
+    intent: IntentT | None = Field(
         default=None,
         description="The kind of question: drops (what an enemy drops), "
-                    "strategy (how to beat), location (where to find), dialogue "
-                    "(what someone says), lore (story/background), quest "
-                    "(questline steps).",
+        "strategy (how to beat), location (where to find), dialogue "
+        "(what someone says), lore (story/background), quest "
+        "(questline steps).",
     )
-    chunk_type_bias: Optional[ChunkTypeT] = Field(
+    chunk_type_bias: ChunkTypeT | None = Field(
         default=None,
         description="Bias toward a chunk type. Use 'dialogue' for what-do-they-say "
-                    "questions; usually null otherwise.",
+        "questions; usually null otherwise.",
     )
-    category_hint: Optional[CategoryT] = Field(
+    category_hint: CategoryT | None = Field(
         default=None, description="Coarse category of the subject, if obvious."
     )
     needs_image: bool = Field(
         default=False,
         description="True if showing the subject's image would help (a specific "
-                    "boss, weapon, location, NPC).",
+        "boss, weapon, location, NPC).",
     )
     tone: ToneT = Field(
         default="scholar",
         description="'cryptic' for lore/story questions wanting an evocative "
-                    "Soulslike voice; 'scholar' for direct factual help.",
+        "Soulslike voice; 'scholar' for direct factual help.",
     )
-    retrieval_query: Optional[str] = Field(
+    retrieval_query: str | None = Field(
         default=None,
         description="A STANDALONE search query for embedding. Set it in two cases:\n"
-                    "(1) Context noise — the question includes what the user is doing "
-                    "(where they are, what they just did/have) that is NOT the lookup "
-                    "target: write just the core need. e.g. 'I am in the mountaintops, "
-                    "how do I reach Mohgwyn Palace?' → 'How to reach Mohgwyn Palace'.\n"
-                    "(2) Follow-up — the question refers to the recent conversation ('the "
-                    "quest', 'that boss', 'the next part', 'it', 'him') without naming it: "
-                    "resolve the referent FROM THE HISTORY into a self-contained query. "
-                    "e.g. history about Ranni's questline + 'what is the next part?' → "
-                    "'next steps of Ranni questline after the Fingerslayer Blade'.\n"
-                    "Leave null only when the question is already self-contained.",
+        "(1) Context noise — the question includes what the user is doing "
+        "(where they are, what they just did/have) that is NOT the lookup "
+        "target: write just the core need. e.g. 'I am in the mountaintops, "
+        "how do I reach Mohgwyn Palace?' → 'How to reach Mohgwyn Palace'.\n"
+        "(2) Follow-up — the question refers to the recent conversation ('the "
+        "quest', 'that boss', 'the next part', 'it', 'him') without naming it: "
+        "resolve the referent FROM THE HISTORY into a self-contained query. "
+        "e.g. history about Ranni's questline + 'what is the next part?' → "
+        "'next steps of Ranni questline after the Fingerslayer Blade'.\n"
+        "Leave null only when the question is already self-contained.",
     )
-    enumerate_group: Optional[str] = Field(
+    enumerate_group: str | None = Field(
         default=None,
         description="For 'how many X / list all X' questions, the wiki category to "
-                    "enumerate (e.g. 'Katanas', 'Talismans', 'Bosses'). Null otherwise.",
+        "enumerate (e.g. 'Katanas', 'Talismans', 'Bosses'). Null otherwise.",
     )
-    facets: Optional[dict] = Field(
+    facets: dict | None = Field(
         default=None,
         description=(
             "Structured constraints for RELATIONAL / SUPERLATIVE questions about "
@@ -171,6 +197,7 @@ class RouterDecision(BaseModel):
 
 # ── Call 2 schema ─────────────────────────────────────────────────────────────
 
+
 class EntityChoice(BaseModel):
     """
     Index-based selection — the LLM returns the NUMBER of its chosen candidate
@@ -182,27 +209,29 @@ class EntityChoice(BaseModel):
     Flat dict format (mention → index) is used because nested object lists
     (list[MentionSelection]) caused small models to return empty selections.
     """
+
     indices: dict[str, int] = Field(
         default_factory=dict,
         description="For each mention (key), the 1-based index of the best "
-                    "matching candidate from its numbered list. Use 0 if none fit.",
+        "matching candidate from its numbered list. Use 0 if none fit.",
     )
 
 
 # ── Final resolved output ─────────────────────────────────────────────────────
 
+
 @dataclass
 class ResolvedDecision:
     needs_retrieval: bool
-    entity_focus: list[str]          # canonical, resolver+LLM resolved
-    intent: Optional[str]
-    chunk_type_bias: Optional[str]
-    category_hint: Optional[str]
+    entity_focus: list[str]  # canonical, resolver+LLM resolved
+    intent: str | None
+    chunk_type_bias: str | None
+    category_hint: str | None
     needs_image: bool
     tone: str
-    retrieval_query: Optional[str]   # focused embed query, strips context noise
-    enumerate_group: Optional[str]   # wiki category to enumerate (how-many/list-all)
-    facets: Optional[dict]           # structured constraints for relational/superlative queries
+    retrieval_query: str | None  # focused embed query, strips context noise
+    enumerate_group: str | None  # wiki category to enumerate (how-many/list-all)
+    facets: dict | None  # structured constraints for relational/superlative queries
     # Diagnostics
     raw_mentions: list[str]
     resolution_debug: dict
@@ -287,19 +316,24 @@ the best match, return {"indices": {"Radahn": 2}}."""
 
 # ── Router ────────────────────────────────────────────────────────────────────
 
+
 class Router:
+<<<<<<< Updated upstream
     def __init__(self) -> None:
+=======
+    def __init__(self, call1=None, call2=None, resolver: EntityResolver | None = None) -> None:
+>>>>>>> Stashed changes
         # Per-tier structured output: Gemma via JSON mode, NIM via function-calling.
         self._call1 = get_structured_llm(RouterDecision)
         self._call2 = get_structured_llm(EntityChoice)
         self._resolver = EntityResolver()
 
-    def route(self, question: str, history: Optional[str] = None) -> ResolvedDecision:
+    def route(self, question: str, history: str | None = None) -> ResolvedDecision:
         # ── Call 1: extract + route ──────────────────────────────────────────
-        user = question if not history else f"Recent conversation:\n{history}\n\nQuestion: {question}"
-        decision: RouterDecision = self._call1.invoke(
-            [("system", CALL1_SYSTEM), ("human", user)]
+        user = (
+            question if not history else f"Recent conversation:\n{history}\n\nQuestion: {question}"
         )
+        decision: RouterDecision = self._call1.invoke([("system", CALL1_SYSTEM), ("human", user)])
 
         # ── Resolver step ────────────────────────────────────────────────────
         shortlists: dict[str, list[tuple[str, float]]] = {}
@@ -348,9 +382,7 @@ class Router:
                 prompt_lines.append("")
             prompt = "\n".join(prompt_lines)
 
-            choice: EntityChoice = self._call2.invoke(
-                [("system", CALL2_SYSTEM), ("human", prompt)]
-            )
+            choice: EntityChoice = self._call2.invoke([("system", CALL2_SYSTEM), ("human", prompt)])
 
             # Map each (mention → index) back to the EXACT candidate string.
             accepted, rejected = [], []
@@ -459,13 +491,13 @@ class Router:
 # ── CLI test harness ──────────────────────────────────────────────────────────
 
 _SAMPLES = [
-    "how do I beat Melania",                       # typo → Malenia, strategy
-    "what does Radahn drop",                        # drops
-    "where can I find the meteorite staff",         # location, no clear entity
-    "what does Alexander say when you meet him",     # dialogue
-    "tell me the story of Queen Marika",            # lore, cryptic
-    "how do I progress ranni's questline",          # quest
-    "hello there",                                  # no retrieval
+    "how do I beat Melania",  # typo → Malenia, strategy
+    "what does Radahn drop",  # drops
+    "where can I find the meteorite staff",  # location, no clear entity
+    "what does Alexander say when you meet him",  # dialogue
+    "tell me the story of Queen Marika",  # lore, cryptic
+    "how do I progress ranni's questline",  # quest
+    "hello there",  # no retrieval
 ]
 
 
@@ -476,6 +508,7 @@ def main() -> None:
     args = p.parse_args()
 
     from rich.console import Console
+
     console = Console()
     console.print("[dim]Loading router (LLM + resolver)…[/dim]")
     router = Router()
@@ -485,9 +518,11 @@ def main() -> None:
     for q in questions:
         d = router.route(q)
         blocks.append(json.dumps({"question": q, **d.to_dict()}, ensure_ascii=False, indent=2))
-        console.print(f"[green]✓[/green] {q}  "
-                      f"[dim]entities={d.entity_focus} intent={d.intent} "
-                      f"call2={d.used_call2}[/dim]")
+        console.print(
+            f"[green]✓[/green] {q}  "
+            f"[dim]entities={d.entity_focus} intent={d.intent} "
+            f"call2={d.used_call2}[/dim]"
+        )
 
     with open(args.out, "w", encoding="utf-8") as f:
         f.write("\n\n".join(blocks))

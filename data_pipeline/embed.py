@@ -26,11 +26,10 @@ import argparse
 import json
 import os
 from pathlib import Path
-from typing import Optional
 
 import numpy as np
 from rich.console import Console
-from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, TaskProgressColumn
+from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
 
 from common import DATA_DIR
 
@@ -39,14 +38,14 @@ console = Console()
 # ── Configuration ─────────────────────────────────────────────────────────────
 
 CHUNKS_FILE = DATA_DIR / "chunks.jsonl"
-EMBED_DIR   = DATA_DIR / "embeddings"
-VECTORS_FILE  = EMBED_DIR / "vectors.npy"
-IDS_FILE      = EMBED_DIR / "ids.npy"
+EMBED_DIR = DATA_DIR / "embeddings"
+VECTORS_FILE = EMBED_DIR / "vectors.npy"
+IDS_FILE = EMBED_DIR / "ids.npy"
 PAYLOADS_FILE = EMBED_DIR / "payloads.jsonl"
-META_FILE     = EMBED_DIR / "meta.json"
+META_FILE = EMBED_DIR / "meta.json"
 
 EMBED_MODEL = "BAAI/bge-base-en-v1.5"
-VECTOR_DIM  = 768
+VECTOR_DIM = 768
 EMBED_BATCH = int(os.getenv("EMBED_BATCH", "64"))
 
 
@@ -56,6 +55,7 @@ def _select_device() -> str:
         return forced
     try:
         import torch
+
         if torch.cuda.is_available():
             return "cuda"
     except Exception:
@@ -70,21 +70,22 @@ def point_id(chunk_id: str) -> int:
 
 # ── Payload projection ────────────────────────────────────────────────────────
 
+
 def to_payload(chunk: dict) -> dict:
     payload = {
-        "text":            chunk["text"],
-        "raw_text":        chunk["raw_text"],
-        "url":             chunk["url"],
-        "title":           chunk["title"],
-        "category":        chunk["category"],
-        "doc_type":        chunk["doc_type"],
-        "breadcrumb":      chunk["breadcrumb"],
+        "text": chunk["text"],
+        "raw_text": chunk["raw_text"],
+        "url": chunk["url"],
+        "title": chunk["title"],
+        "category": chunk["category"],
+        "doc_type": chunk["doc_type"],
+        "breadcrumb": chunk["breadcrumb"],
         "section_heading": chunk["section_heading"],
-        "chunk_type":      chunk["chunk_type"],
-        "entities":        chunk["entities"],
-        "image_url":       chunk["image_url"],
-        "source_type":     chunk.get("source_type", "wiki"),
-        "stats":           chunk.get("stats", {}),       # full stat card (grounding, Stats chunk)
+        "chunk_type": chunk["chunk_type"],
+        "entities": chunk["entities"],
+        "image_url": chunk["image_url"],
+        "source_type": chunk.get("source_type", "wiki"),
+        "stats": chunk.get("stats", {}),  # full stat card (grounding, Stats chunk)
     }
     # Flat facets (dlc, subject, weapon_type, scaling_*, weight, fp_cost, weak_to)
     # are spread to top-level keys so Qdrant can index + filter them.
@@ -94,25 +95,26 @@ def to_payload(chunk: dict) -> dict:
 
 # ── Main ──────────────────────────────────────────────────────────────────────
 
+
 def run(
-    limit: Optional[int] = None,
-    chunks_file: Optional[str] = None,
-    out_dir: Optional[str] = None,
-    skip_existing: Optional[str] = None,
+    limit: int | None = None,
+    chunks_file: str | None = None,
+    out_dir: str | None = None,
+    skip_existing: str | None = None,
 ) -> None:
     # Resolve I/O paths (defaults preserve the original single-corpus behaviour).
-    chunks_path   = Path(chunks_file) if chunks_file else CHUNKS_FILE
-    out           = Path(out_dir) if out_dir else EMBED_DIR
-    vectors_file  = out / "vectors.npy"
-    ids_file      = out / "ids.npy"
+    chunks_path = Path(chunks_file) if chunks_file else CHUNKS_FILE
+    out = Path(out_dir) if out_dir else EMBED_DIR
+    vectors_file = out / "vectors.npy"
+    ids_file = out / "ids.npy"
     payloads_file = out / "payloads.jsonl"
-    meta_file     = out / "meta.json"
+    meta_file = out / "meta.json"
 
     if not chunks_path.exists():
         console.print(f"[red]No chunks file at {chunks_path}. Run chunker.py first.[/red]")
         return
 
-    chunks = [json.loads(l) for l in chunks_path.open(encoding="utf-8")]
+    chunks = [json.loads(line) for line in chunks_path.open(encoding="utf-8")]
     if limit:
         chunks = chunks[:limit]
 
@@ -143,11 +145,14 @@ def run(
     from sentence_transformers import SentenceTransformer
 
     device = _select_device()
-    console.print(f"[dim]Loading {EMBED_MODEL} on [bold]{device}[/bold] · batch={EMBED_BATCH}[/dim]")
+    console.print(
+        f"[dim]Loading {EMBED_MODEL} on [bold]{device}[/bold] · batch={EMBED_BATCH}[/dim]"
+    )
     model = SentenceTransformer(EMBED_MODEL, device=device)
     if device == "cuda":
         try:
             import torch
+
             gpu = torch.cuda.get_device_name(0)
             vram = torch.cuda.get_device_properties(0).total_memory / 1e9
             console.print(f"[dim]GPU: {gpu} ({vram:.1f} GB)[/dim]")
@@ -160,17 +165,25 @@ def run(
     vectors = np.zeros((n, VECTOR_DIM), dtype=np.float32)
     ids = np.zeros(n, dtype=np.uint64)
 
-    with payloads_file.open("w", encoding="utf-8") as pf, Progress(
-        SpinnerColumn(), TextColumn("[progress.description]{task.description}"),
-        BarColumn(), TaskProgressColumn(), console=console,
-    ) as progress:
+    with (
+        payloads_file.open("w", encoding="utf-8") as pf,
+        Progress(
+            SpinnerColumn(),
+            TextColumn("[progress.description]{task.description}"),
+            BarColumn(),
+            TaskProgressColumn(),
+            console=console,
+        ) as progress,
+    ):
         task = progress.add_task("Embedding…", total=n)
         for start in range(0, n, EMBED_BATCH):
-            batch = chunks[start:start + EMBED_BATCH]
+            batch = chunks[start : start + EMBED_BATCH]
             texts = [c["text"] for c in batch]
             vecs = model.encode(
-                texts, batch_size=EMBED_BATCH,
-                normalize_embeddings=True, show_progress_bar=False,
+                texts,
+                batch_size=EMBED_BATCH,
+                normalize_embeddings=True,
+                show_progress_bar=False,
             )
             for i, (chunk, vec) in enumerate(zip(batch, vecs)):
                 row = start + i
@@ -198,8 +211,13 @@ def run(
         "norm_min": float(norms.min()),
         "norm_max": float(norms.max()),
     }
-    ok = (n_nan == 0 and n_inf == 0 and n_zero == 0 and checks["id_collisions"] == 0
-          and vectors.shape[1] == VECTOR_DIM)
+    ok = (
+        n_nan == 0
+        and n_inf == 0
+        and n_zero == 0
+        and checks["id_collisions"] == 0
+        and vectors.shape[1] == VECTOR_DIM
+    )
     for key, val in checks.items():
         console.print(f"  {key}: {val}")
     console.print(f"  [bold]{'PASS' if ok else 'FAIL'}[/bold]")
@@ -222,7 +240,7 @@ def run(
     meta_file.write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
     console.print(f"\n[bold green]Done![/bold green] Saved to {out}/")
-    console.print(f"  vectors.npy   {vectors.shape} float32 (~{vectors.nbytes/1e6:.0f} MB)")
+    console.print(f"  vectors.npy   {vectors.shape} float32 (~{vectors.nbytes / 1e6:.0f} MB)")
     console.print(f"  ids.npy       {ids.shape} uint64")
     console.print(f"  payloads.jsonl {n} lines")
     if not ok:
@@ -235,19 +253,32 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Elden Ring — embed chunks to disk")
     parser.add_argument("--limit", type=int, default=None, help="embed only first N chunks")
     parser.add_argument("--batch", type=int, default=None, help="override embed batch size")
-    parser.add_argument("--chunks-file", type=str, default=None,
-                        help="input chunks jsonl (default data/chunks.jsonl)")
-    parser.add_argument("--out-dir", type=str, default=None,
-                        help="output artifacts dir (default data/embeddings)")
-    parser.add_argument("--skip-existing", type=str, default=None,
-                        help="artifacts dir whose ids.npy marks already-embedded chunks "
-                             "to skip (delta mode for a supplementary pass)")
+    parser.add_argument(
+        "--chunks-file",
+        type=str,
+        default=None,
+        help="input chunks jsonl (default data/chunks.jsonl)",
+    )
+    parser.add_argument(
+        "--out-dir", type=str, default=None, help="output artifacts dir (default data/embeddings)"
+    )
+    parser.add_argument(
+        "--skip-existing",
+        type=str,
+        default=None,
+        help="artifacts dir whose ids.npy marks already-embedded chunks "
+        "to skip (delta mode for a supplementary pass)",
+    )
     args = parser.parse_args()
     if args.batch:
         global EMBED_BATCH
         EMBED_BATCH = args.batch
-    run(limit=args.limit, chunks_file=args.chunks_file,
-        out_dir=args.out_dir, skip_existing=args.skip_existing)
+    run(
+        limit=args.limit,
+        chunks_file=args.chunks_file,
+        out_dir=args.out_dir,
+        skip_existing=args.skip_existing,
+    )
 
 
 if __name__ == "__main__":

@@ -38,13 +38,12 @@ import argparse
 import hashlib
 import json
 import re
-from dataclasses import dataclass, asdict, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Optional
 from urllib.parse import unquote
 
 from rich.console import Console
-from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, TaskProgressColumn
+from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
 
 from common import DATA_DIR, OUTPUT_FILE  # OUTPUT_FILE == pages.jsonl
 
@@ -52,15 +51,15 @@ console = Console()
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 
-PAGES_FILE  = OUTPUT_FILE                    # data/pages.jsonl
+PAGES_FILE = OUTPUT_FILE  # data/pages.jsonl
 CHUNKS_FILE = DATA_DIR / "chunks.jsonl"
 
-EMBED_MODEL = "BAAI/bge-base-en-v1.5"        # sets tokenizer + Qdrant dim (768)
+EMBED_MODEL = "BAAI/bge-base-en-v1.5"  # sets tokenizer + Qdrant dim (768)
 
 # bge-base window is 512 tokens. We target ~350 tokens of CONTENT per chunk,
 # leaving headroom for the context prefix + special tokens.
 MAX_CONTENT_TOKENS = 350
-OVERLAP_SENTENCES  = 1                        # carry last sentence into next chunk
+OVERLAP_SENTENCES = 1  # carry last sentence into next chunk
 
 # Drop chunks whose content is below this — they're template fragments,
 # orphaned table cells, or nav labels, not meaningful passages.
@@ -73,6 +72,7 @@ MAX_ENTITIES_PER_CHUNK = 30
 # Literal template placeholders left in the wiki markup.
 _PLACEHOLDER_RE = re.compile(r"\[\s*other\s+\w+\s+go\s+here\s*\]", re.I)
 
+
 # Section headings often repeat the page title, e.g.
 #   "Elden Ring Milady Notes & Tips"  →  "Notes & Tips"
 # We strip a leading "Elden Ring <PageTitle>" / "Elden Ring " prefix.
@@ -80,16 +80,38 @@ def _clean_heading(heading: str, title: str) -> str:
     h = heading.strip()
     for prefix in (f"Elden Ring {title}", f"{title}", "Elden Ring"):
         if h.lower().startswith(prefix.lower()):
-            h = h[len(prefix):].strip(" -–—:·|")
+            h = h[len(prefix) :].strip(" -–—:·|")
             break
     return h or "Overview"
 
+
 # Gazetteer hygiene
-MIN_ENTITY_LEN = 3                            # drop 1–2 char "entities"
+MIN_ENTITY_LEN = 3  # drop 1–2 char "entities"
 ENTITY_STOPLIST = {
-    "map", "the", "and", "lore", "boss", "bosses", "npc", "npcs", "item", "items",
-    "weapon", "weapons", "armor", "shield", "shields", "spell", "spells",
-    "location", "locations", "enemy", "enemies", "guide", "notes", "note",
+    "map",
+    "the",
+    "and",
+    "lore",
+    "boss",
+    "bosses",
+    "npc",
+    "npcs",
+    "item",
+    "items",
+    "weapon",
+    "weapons",
+    "armor",
+    "shield",
+    "shields",
+    "spell",
+    "spells",
+    "location",
+    "locations",
+    "enemy",
+    "enemies",
+    "guide",
+    "notes",
+    "note",
 }
 
 
@@ -98,10 +120,12 @@ ENTITY_STOPLIST = {
 
 _tokenizer = None
 
+
 def _count_tokens(text: str) -> int:
     global _tokenizer
     if _tokenizer is None:
         from transformers import AutoTokenizer
+
         console.print(f"[dim]Loading tokenizer: {EMBED_MODEL}[/dim]")
         _tokenizer = AutoTokenizer.from_pretrained(EMBED_MODEL)
     return len(_tokenizer.encode(text, add_special_tokens=False))
@@ -109,29 +133,31 @@ def _count_tokens(text: str) -> int:
 
 # ── Chunk model ───────────────────────────────────────────────────────────────
 
+
 @dataclass
 class Chunk:
-    chunk_id:        str
-    text:            str          # context prefix + content (this is embedded)
-    raw_text:        str          # content only (for display + dedup)
-    url:             str
-    title:           str
-    category:        str
-    doc_type:        str          # page | walkthrough
-    breadcrumb:      list[str]
+    chunk_id: str
+    text: str  # context prefix + content (this is embedded)
+    raw_text: str  # content only (for display + dedup)
+    url: str
+    title: str
+    category: str
+    doc_type: str  # page | walkthrough
+    breadcrumb: list[str]
     section_heading: str
-    chunk_type:      str          # body | dialogue | item_desc
-    entities:        list[str]
-    image_url:       Optional[str]
-    source_type:     str = "wiki"
-    facets:          dict = field(default_factory=dict)   # flat, filterable (on every chunk)
-    stats:           dict = field(default_factory=dict)   # full stat card (Stats chunk only)
+    chunk_type: str  # body | dialogue | item_desc
+    entities: list[str]
+    image_url: str | None
+    source_type: str = "wiki"
+    facets: dict = field(default_factory=dict)  # flat, filterable (on every chunk)
+    stats: dict = field(default_factory=dict)  # full stat card (Stats chunk only)
 
     def to_dict(self) -> dict:
         return asdict(self)
 
 
 # ── Context prefix ────────────────────────────────────────────────────────────
+
 
 def build_prefix(breadcrumb: list[str], title: str, section: str) -> str:
     """
@@ -147,6 +173,7 @@ def build_prefix(breadcrumb: list[str], title: str, section: str) -> str:
 
 
 # ── Section splitting ─────────────────────────────────────────────────────────
+
 
 def split_sections(body_text: str) -> list[tuple[str, str]]:
     """
@@ -231,6 +258,7 @@ def pack_sentences(text: str, max_tokens: int, overlap: int) -> list[str]:
 
 # ── Entity gazetteer + matcher ────────────────────────────────────────────────
 
+
 def slug_to_name(url: str) -> str:
     """https://.../Starscourge+Radahn → 'Starscourge Radahn'"""
     slug = url.rstrip("/").split("/")[-1]
@@ -292,7 +320,7 @@ def tag_entities(text: str, nlp, matcher, canon_by_lower) -> list[str]:
 _WEAPON_TYPE_CANON = {
     "glinstone staves": "Glintstone Staffs",
     "glintstone staves": "Glintstone Staffs",
-    "ballistas":         "Ballistae",
+    "ballistas": "Ballistae",
 }
 
 
@@ -336,8 +364,10 @@ def stats_text(stats: dict) -> str:
     are embedded + retrievable — answers 'give me the stats of X'. The Scaling row
     especially is dropped from body_text by the scraper's nav filter, so this is
     the only place those grades reach the embedding."""
+
     def _kv(d: dict) -> str:
         return ", ".join(f"{k.title()} {v}" for k, v in d.items())
+
     parts: list[str] = []
     if stats.get("attack"):
         parts.append("Attack — " + _kv(stats["attack"]))
@@ -363,15 +393,50 @@ def stats_text(stats: dict) -> str:
 # and guarantee the page's own subject is present.
 
 _ENTITY_GLOBAL_STOP = {
-    "Elden Ring", "World Information", "Equipment & Magic", "Equipment", "Items",
-    "Creatures and Enemies", "Guides & Walkthroughs", "Key Items", "Armor",
-    "Weapons", "NPCs", "Bosses", "Locations", "Skills", "Magic",
+    "Elden Ring",
+    "World Information",
+    "Equipment & Magic",
+    "Equipment",
+    "Items",
+    "Creatures and Enemies",
+    "Guides & Walkthroughs",
+    "Key Items",
+    "Armor",
+    "Weapons",
+    "NPCs",
+    "Bosses",
+    "Locations",
+    "Skills",
+    "Magic",
 }
 _ENTITY_STAT_STOP = {
-    "Str", "Dex", "Int", "Fai", "Arc", "Strength", "Dexterity", "Intelligence",
-    "Faith", "Arcane", "Fire", "Light", "Holy", "Lightning", "Physical", "Magic",
-    "Slash", "Strike", "Pierce", "Standard", "Combat", "Death", "HP", "FP",
-    "Info", "Page", "Skill",
+    "Str",
+    "Dex",
+    "Int",
+    "Fai",
+    "Arc",
+    "Strength",
+    "Dexterity",
+    "Intelligence",
+    "Faith",
+    "Arcane",
+    "Fire",
+    "Light",
+    "Holy",
+    "Lightning",
+    "Physical",
+    "Magic",
+    "Slash",
+    "Strike",
+    "Pierce",
+    "Standard",
+    "Combat",
+    "Death",
+    "HP",
+    "FP",
+    "Info",
+    "Page",
+    "Skill",
 }
 
 
@@ -381,7 +446,7 @@ def _denoise_entities(ents: list[str], breadcrumb: list[str], title: str) -> lis
     for e in ents:
         if e in _ENTITY_GLOBAL_STOP or e in _ENTITY_STAT_STOP or e in crumb:
             continue
-        if e.islower():            # generic mechanic words: "daggers", "skill", "intelligence"
+        if e.islower():  # generic mechanic words: "daggers", "skill", "intelligence"
             continue
         out.append(e)
     # The page's subject is always a valid tag for its own chunks (aboutness).
@@ -395,6 +460,7 @@ def _denoise_entities(ents: list[str], breadcrumb: list[str], title: str) -> lis
 # so ~6% of chunks carry a repeated sentence or phrase ("Video Location Video
 # Location"; a drops list printed twice). This also corrupted counts (the somber-
 # stone "says 6, lists 4" case). Collapse both, word-based (no regex backtracking).
+
 
 def _dedup_text(text: str) -> str:
     # 1. Drop an adjacent duplicate sentence.
@@ -411,11 +477,11 @@ def _dedup_text(text: str) -> str:
     while i < n:
         run = 0
         for L in range(min(8, (n - i) // 2), 0, -1):
-            if words[i:i + L] == words[i + L:i + 2 * L]:
+            if words[i : i + L] == words[i + L : i + 2 * L]:
                 run = L
                 break
         if run:
-            out.extend(words[i:i + run])
+            out.extend(words[i : i + run])
             i += 2 * run
         else:
             out.append(words[i])
@@ -425,29 +491,36 @@ def _dedup_text(text: str) -> str:
 
 # ── Chunk id ──────────────────────────────────────────────────────────────────
 
+
 def make_chunk_id(url: str, chunk_type: str, idx: int) -> str:
     return hashlib.md5(f"{url}|{chunk_type}|{idx}".encode()).hexdigest()[:16]
 
 
 # ── Per-page chunking ─────────────────────────────────────────────────────────
 
+
 def chunk_page(page: dict, ent_ctx) -> list[Chunk]:
     nlp, matcher, canon = ent_ctx
-    url        = page["url"]
-    title      = page["title"]
-    category   = page["category"]
-    doc_type   = page.get("doc_type", "page")
+    url = page["url"]
+    title = page["title"]
+    category = page["category"]
+    doc_type = page.get("doc_type", "page")
     breadcrumb = page.get("breadcrumb", [])
-    image_url  = page.get("image_url")
+    image_url = page.get("image_url")
 
-    stats  = page.get("stats", {}) or {}
+    stats = page.get("stats", {}) or {}
     facets = compute_facets(page, stats)
 
     chunks: list[Chunk] = []
     idx = 0
 
-    def emit(raw: str, section: str, chunk_type: str,
-             stats_dict: Optional[dict] = None, allow_short: bool = False) -> None:
+    def emit(
+        raw: str,
+        section: str,
+        chunk_type: str,
+        stats_dict: dict | None = None,
+        allow_short: bool = False,
+    ) -> None:
         nonlocal idx
         raw = _dedup_text(raw.strip())
         # Drop placeholder fragments and anything too small to be meaningful.
@@ -462,22 +535,24 @@ def chunk_page(page: dict, ent_ctx) -> list[Chunk]:
         ents = _denoise_entities(tag_entities(text, nlp, matcher, canon), breadcrumb, title)
         if len(ents) > MAX_ENTITIES_PER_CHUNK:
             ents = ents[:MAX_ENTITIES_PER_CHUNK]
-        chunks.append(Chunk(
-            chunk_id=make_chunk_id(url, chunk_type, idx),
-            text=text,
-            raw_text=raw,
-            url=url,
-            title=title,
-            category=category,
-            doc_type=doc_type,
-            breadcrumb=breadcrumb,
-            section_heading=section,
-            chunk_type=chunk_type,
-            entities=ents,
-            image_url=image_url,
-            facets=facets,               # flat facets on every chunk of the page
-            stats=stats_dict or {},      # full stat card only on the Stats chunk
-        ))
+        chunks.append(
+            Chunk(
+                chunk_id=make_chunk_id(url, chunk_type, idx),
+                text=text,
+                raw_text=raw,
+                url=url,
+                title=title,
+                category=category,
+                doc_type=doc_type,
+                breadcrumb=breadcrumb,
+                section_heading=section,
+                chunk_type=chunk_type,
+                entities=ents,
+                image_url=image_url,
+                facets=facets,  # flat facets on every chunk of the page
+                stats=stats_dict or {},  # full stat card only on the Stats chunk
+            )
+        )
         idx += 1
 
     # 0. Structured stats → a readable, retrievable "Stats" chunk. The Scaling row
@@ -512,26 +587,31 @@ def chunk_page(page: dict, ent_ctx) -> list[Chunk]:
 
 # ── Main ──────────────────────────────────────────────────────────────────────
 
-def run(limit: Optional[int] = None, verbose: bool = False,
-        input_file: Optional[str] = None, output_file: Optional[str] = None) -> None:
+
+def run(
+    limit: int | None = None,
+    verbose: bool = False,
+    input_file: str | None = None,
+    output_file: str | None = None,
+) -> None:
     # Pages to chunk come from --input (default pages.jsonl). The gazetteer is
     # ALWAYS built from the full pages.jsonl so supplement chunks get complete
     # entity tags even when --input is a smaller supplement file.
-    pages_path  = Path(input_file) if input_file else PAGES_FILE
+    pages_path = Path(input_file) if input_file else PAGES_FILE
     chunks_path = Path(output_file) if output_file else CHUNKS_FILE
 
     if not pages_path.exists():
         console.print(f"[red]No pages file at {pages_path}. Run scrape.py first.[/red]")
         return
 
-    pages = [json.loads(l) for l in pages_path.open(encoding="utf-8")]
+    pages = [json.loads(line) for line in pages_path.open(encoding="utf-8")]
     if limit:
         pages = pages[:limit]
     console.print(f"[bold cyan]Chunking {len(pages)} pages[/bold cyan]")
 
     # Build entity gazetteer from the FULL corpus (pages.jsonl), not the --input
     # slice, so entity tagging is complete regardless of what we're chunking now.
-    all_pages = [json.loads(l) for l in PAGES_FILE.open(encoding="utf-8")]
+    all_pages = [json.loads(line) for line in PAGES_FILE.open(encoding="utf-8")]
     gazetteer = build_gazetteer(all_pages)
     console.print(f"[dim]Entity gazetteer: {len(gazetteer)} names[/dim]")
     ent_ctx = build_matcher(gazetteer)
@@ -543,10 +623,16 @@ def run(limit: Optional[int] = None, verbose: bool = False,
 
     chunks_path.parent.mkdir(parents=True, exist_ok=True)
 
-    with Progress(
-        SpinnerColumn(), TextColumn("[progress.description]{task.description}"),
-        BarColumn(), TaskProgressColumn(), console=console,
-    ) as progress, chunks_path.open("w", encoding="utf-8") as out_f:
+    with (
+        Progress(
+            SpinnerColumn(),
+            TextColumn("[progress.description]{task.description}"),
+            BarColumn(),
+            TaskProgressColumn(),
+            console=console,
+        ) as progress,
+        chunks_path.open("w", encoding="utf-8") as out_f,
+    ):
         task = progress.add_task("Chunking...", total=len(pages))
         for page in pages:
             progress.update(task, advance=1, description=f"[cyan]{page['title'][:40]}")
@@ -579,17 +665,18 @@ def run(limit: Optional[int] = None, verbose: bool = False,
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Elden Ring wiki — chunking phase")
-    parser.add_argument("--limit", type=int, default=None,
-                        help="Chunk only the first N pages (testing)")
-    parser.add_argument("--verbose", action="store_true",
-                        help="Print each chunk as it is produced")
-    parser.add_argument("--input", type=str, default=None,
-                        help="pages jsonl to chunk (default data/pages.jsonl)")
-    parser.add_argument("--output", type=str, default=None,
-                        help="chunks jsonl to write (default data/chunks.jsonl)")
+    parser.add_argument(
+        "--limit", type=int, default=None, help="Chunk only the first N pages (testing)"
+    )
+    parser.add_argument("--verbose", action="store_true", help="Print each chunk as it is produced")
+    parser.add_argument(
+        "--input", type=str, default=None, help="pages jsonl to chunk (default data/pages.jsonl)"
+    )
+    parser.add_argument(
+        "--output", type=str, default=None, help="chunks jsonl to write (default data/chunks.jsonl)"
+    )
     args = parser.parse_args()
-    run(limit=args.limit, verbose=args.verbose,
-        input_file=args.input, output_file=args.output)
+    run(limit=args.limit, verbose=args.verbose, input_file=args.input, output_file=args.output)
 
 
 if __name__ == "__main__":

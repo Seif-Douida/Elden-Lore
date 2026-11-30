@@ -4,6 +4,7 @@ Checks that all core dependencies and services are reachable.
 """
 
 import sys
+
 from rich.console import Console
 from rich.table import Table
 
@@ -47,6 +48,7 @@ def main():
     # spaCy model
     def check_spacy():
         import spacy
+
         spacy.load("en_core_web_sm")
 
     ok = check("spaCy en_core_web_sm", check_spacy)
@@ -56,6 +58,7 @@ def main():
     # Qdrant connectivity
     def check_qdrant():
         from qdrant_client import QdrantClient
+
         client = QdrantClient(host="localhost", port=6333)
         client.get_collections()
 

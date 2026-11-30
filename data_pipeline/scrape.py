@@ -30,22 +30,29 @@ import argparse
 import asyncio
 import json
 import re
-from typing import Optional
 
 import httpx
 from bs4 import BeautifulSoup, NavigableString, Tag
-from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, TaskProgressColumn
+from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
 
 from common import (
     BASE_URL,
-    DISCOVERED_FILE, OUTPUT_FILE,
-    WikiPage, console, build_client, fetch, is_cached,
-    to_absolute, is_wiki_page,
-    extract_breadcrumb, extract_title, infer_category,
+    DISCOVERED_FILE,
+    OUTPUT_FILE,
+    WikiPage,
+    build_client,
+    console,
+    extract_breadcrumb,
+    extract_title,
+    fetch,
+    infer_category,
+    is_cached,
+    is_wiki_page,
+    to_absolute,
 )
 
-
 # ── Text normalisation ────────────────────────────────────────────────────────
+
 
 def normalise(text: str) -> str:
     text = text.replace("\xa0", " ")
@@ -57,15 +64,26 @@ def normalise(text: str) -> str:
 # ── Noise stripping ───────────────────────────────────────────────────────────
 
 NOISE_SELECTORS: list[str] = [
-    "div#wiki-commentslist", "div.wiki-commentslist",
-    "div.comments", "div#comments",
+    "div#wiki-commentslist",
+    "div.wiki-commentslist",
+    "div.comments",
+    "div#comments",
     "div#wiki-content-block > div.col-sm-3",
-    "nav", "div.wiki-nav", "div#header", "header",
-    "div#footer", "footer",
-    "div.ads", "div.adsbygoogle", "div[class*='ad-']", "div[class*='social']",
-    "span.wiki-edit", "div.wiki-page-edit",
+    "nav",
+    "div.wiki-nav",
+    "div#header",
+    "header",
+    "div#footer",
+    "footer",
+    "div.ads",
+    "div.adsbygoogle",
+    "div[class*='ad-']",
+    "div[class*='social']",
+    "span.wiki-edit",
+    "div.wiki-page-edit",
     "div.wiki-page-discussion",
-    "div.wiki-rating", "div[class*='rating']",
+    "div.wiki-rating",
+    "div[class*='rating']",
     "div#wiki-content-block div.toc",
     "div#breadcrumbs-container",
 ]
@@ -82,6 +100,7 @@ def strip_noise(soup: BeautifulSoup) -> None:
 
 # ── Diamond nav-list detection ────────────────────────────────────────────────
 
+
 def _is_nav_list(text: str) -> bool:
     """True if text is a ♦-separated navigation link list (not real content)."""
     if "♦" not in text or text.count("♦") < 2:
@@ -96,24 +115,82 @@ def _is_nav_list(text: str) -> bool:
 # (e.g. a Whips page listing Axes · Bows · Claws · …) are the main pure-navigation
 # lists that survive noise stripping — they are ≥60% category terms. Real content
 # lists (a boss roster, a drop table, the 9 legendary armaments) share none of these.
-_NAV_CATEGORY_TERMS = frozenset({
-    # weapon types
-    "daggers", "straight swords", "greatswords", "colossal swords", "colossal weapons",
-    "thrusting swords", "heavy thrusting swords", "light greatswords", "curved swords",
-    "curved greatswords", "katanas", "great katanas", "twinblades", "axes", "greataxes",
-    "hammers", "great hammers", "flails", "spears", "great spears", "halberds", "reapers",
-    "whips", "fists", "claws", "hand-to-hand arts", "backhand blades", "beast claws",
-    "perfume bottles", "throwing blades", "bows", "light bows", "greatbows", "crossbows",
-    "ballistas", "glintstone staffs", "sacred seals", "torches",
-    # shields
-    "small shields", "medium shields", "greatshields", "thrusting shields", "shields",
-    # armor slots
-    "helms", "chest armor", "gauntlets", "leg armor", "helm", "gauntlet", "greaves",
-    # top-level nav
-    "weapons", "armor", "talismans", "sorceries", "incantations", "spirit ashes",
-    "ashes of war", "skills", "items", "magic", "equipment", "spells", "creatures",
-    "bosses", "npcs", "locations", "maps", "classes",
-})
+_NAV_CATEGORY_TERMS = frozenset(
+    {
+        # weapon types
+        "daggers",
+        "straight swords",
+        "greatswords",
+        "colossal swords",
+        "colossal weapons",
+        "thrusting swords",
+        "heavy thrusting swords",
+        "light greatswords",
+        "curved swords",
+        "curved greatswords",
+        "katanas",
+        "great katanas",
+        "twinblades",
+        "axes",
+        "greataxes",
+        "hammers",
+        "great hammers",
+        "flails",
+        "spears",
+        "great spears",
+        "halberds",
+        "reapers",
+        "whips",
+        "fists",
+        "claws",
+        "hand-to-hand arts",
+        "backhand blades",
+        "beast claws",
+        "perfume bottles",
+        "throwing blades",
+        "bows",
+        "light bows",
+        "greatbows",
+        "crossbows",
+        "ballistas",
+        "glintstone staffs",
+        "sacred seals",
+        "torches",
+        # shields
+        "small shields",
+        "medium shields",
+        "greatshields",
+        "thrusting shields",
+        "shields",
+        # armor slots
+        "helms",
+        "chest armor",
+        "gauntlets",
+        "leg armor",
+        "helm",
+        "gauntlet",
+        "greaves",
+        # top-level nav
+        "weapons",
+        "armor",
+        "talismans",
+        "sorceries",
+        "incantations",
+        "spirit ashes",
+        "ashes of war",
+        "skills",
+        "items",
+        "magic",
+        "equipment",
+        "spells",
+        "creatures",
+        "bosses",
+        "npcs",
+        "locations",
+        "maps",
+        "classes",
+    }
+)
 
 
 def _is_category_nav(items: list[str]) -> bool:
@@ -141,7 +218,8 @@ def _li_own_text(li: Tag) -> str:
 
 # ── Image ─────────────────────────────────────────────────────────────────────
 
-def extract_image_url(soup: BeautifulSoup) -> Optional[str]:
+
+def extract_image_url(soup: BeautifulSoup) -> str | None:
     for sel in ["div.infobox img", "div#wiki-content-block img", "table.wiki_table img"]:
         for img in soup.select(sel):
             src = img.get("src", "")
@@ -163,6 +241,7 @@ def extract_image_url(soup: BeautifulSoup) -> Optional[str]:
 
 
 # ── Infobox ───────────────────────────────────────────────────────────────────
+
 
 def _is_mashed_stats(key: str, val: str) -> bool:
     """
@@ -203,7 +282,7 @@ def extract_infobox(soup: BeautifulSoup) -> dict[str, str]:
                 if _is_nav_list(k) or _is_nav_list(v):
                     continue
                 if _is_mashed_stats(k, v):
-                    continue            # garbled stat grid — body has it cleanly
+                    continue  # garbled stat grid — body has it cleanly
                 infobox[k] = v
             # Single-cell rows are section headings (page title etc.) — skip them.
             # We no longer store a "_section" key; it was pure noise.
@@ -220,18 +299,31 @@ def extract_infobox(soup: BeautifulSoup) -> dict[str, str]:
 
 _STAT_GRADES = set("SABCDE")
 _STAT_ATTR = {
-    "str": "str", "strength": "str", "dex": "dex", "dexterity": "dex",
-    "int": "int", "intelligence": "int", "fai": "fai", "faith": "fai",
-    "arc": "arc", "arcane": "arc",
+    "str": "str",
+    "strength": "str",
+    "dex": "dex",
+    "dexterity": "dex",
+    "int": "int",
+    "intelligence": "int",
+    "fai": "fai",
+    "faith": "fai",
+    "arc": "arc",
+    "arcane": "arc",
 }
 _STAT_LABELS = {
-    "attack": "attack", "guard": "guard", "scaling": "scaling",
-    "requires": "requires", "weak to": "weak_to", "strong vs": "strong_vs",
-    "resistant": "resistant", "immune to": "immune", "effect": "effect",
+    "attack": "attack",
+    "guard": "guard",
+    "scaling": "scaling",
+    "requires": "requires",
+    "weak to": "weak_to",
+    "strong vs": "strong_vs",
+    "resistant": "resistant",
+    "immune to": "immune",
+    "effect": "effect",
 }
 
 
-def _stat_label(div: Tag) -> Optional[str]:
+def _stat_label(div: Tag) -> str | None:
     """The stat label preceding a div.lineleft — the LAST known label keyword in the
     text before it (handles both 'Weak to<br><div>' and 'Effect…Requires<div>')."""
     parts: list[str] = []
@@ -281,7 +373,7 @@ def extract_stats(soup: BeautifulSoup) -> dict:
         pairs, text = _lineleft_pairs(div)
         if key in ("scaling", "requires", "attack", "guard"):
             d: dict = {}
-            for name, val in (pairs or []):
+            for name, val in pairs or []:
                 nm = _STAT_ATTR.get(name.lower(), name.lower())
                 if key == "scaling":
                     if val[:1].upper() in _STAT_GRADES:
@@ -356,9 +448,7 @@ def extract_dialogue(soup: BeautifulSoup) -> list[str]:
     # 1b. Standalone blockquotes (an NPC's signature line often sits outside any
     #     table) — but only on pages that actually have a dialogue section.
     if has_dialogue_section:
-        content = soup.select_one(
-            "div#wiki-content-block, div.wiki-content, article"
-        ) or soup
+        content = soup.select_one("div#wiki-content-block, div.wiki-content, article") or soup
         for bq in content.find_all("blockquote"):
             if not bq.find_parent("table"):
                 _add(bq.get_text(separator=" ", strip=True))
@@ -386,15 +476,12 @@ def extract_dialogue(soup: BeautifulSoup) -> list[str]:
     # Fextralife renders the same speech in both a table and a blockquote, so a
     # line often appears twice — once partial, once full. Drop any entry that is a
     # substring of another (keep the longer), preserving first-seen order.
-    return [
-        t for t in lines
-        if not any(t != other and t in other for other in lines)
-    ]
+    return [t for t in lines if not any(t != other and t in other for other in lines)]
 
 
 # ── Item descriptions ─────────────────────────────────────────────────────────
 
-_DESC_RE  = re.compile(r"description|lore text|flavou?r|in-game", re.I)
+_DESC_RE = re.compile(r"description|lore text|flavou?r|in-game", re.I)
 _DESC_MIN = 40
 
 
@@ -443,7 +530,8 @@ def extract_item_descriptions(soup: BeautifulSoup) -> list[str]:
             if cells:
                 longest = max(
                     (c.get_text(separator=" ", strip=True) for c in cells),
-                    key=len, default="",
+                    key=len,
+                    default="",
                 )
                 if len(longest) >= _DESC_MIN:
                     _add(longest)
@@ -454,7 +542,7 @@ def extract_item_descriptions(soup: BeautifulSoup) -> list[str]:
 # ── Body text ─────────────────────────────────────────────────────────────────
 
 # Inline-noise patterns to remove from body lines.
-_MAP_LINK_RE   = re.compile(r"\[\s*(Elden Ring\s+)?Map Link\s*\]", re.I)
+_MAP_LINK_RE = re.compile(r"\[\s*(Elden Ring\s+)?Map Link\s*\]", re.I)
 _BRACKET_NOISE = re.compile(r"\[\s*\]")  # empty brackets left after removal
 
 
@@ -529,6 +617,7 @@ def extract_body_text(soup: BeautifulSoup) -> str:
 
 # ── Internal links (for the record; tables kept intact here) ──────────────────
 
+
 def extract_internal_links(soup: BeautifulSoup) -> list[str]:
     seen: set[str] = set()
     links: list[str] = []
@@ -546,7 +635,7 @@ def extract_internal_links(soup: BeautifulSoup) -> list[str]:
 # A page is treated as a "walkthrough" (huge, section-structured, chunked
 # specially) if its title says so or its body is very large.
 _WALKTHROUGH_TITLE_RE = re.compile(r"walkthrough|game progress route", re.I)
-_WALKTHROUGH_MIN_LEN  = 50_000
+_WALKTHROUGH_MIN_LEN = 50_000
 
 
 def _detect_doc_type(title: str, breadcrumb: list[str], body_len: int) -> str:
@@ -596,6 +685,7 @@ def parse_page(html: str, url: str, category: str) -> WikiPage:
 
 # ── Manifest loader ───────────────────────────────────────────────────────────
 
+
 def load_manifest() -> list[tuple[str, str]]:
     if not DISCOVERED_FILE.exists():
         return []
@@ -612,25 +702,22 @@ def load_manifest() -> list[tuple[str, str]]:
 
 # ── Main scrape ───────────────────────────────────────────────────────────────
 
+
 async def scrape(
-    limit:   Optional[int] = None,
+    limit: int | None = None,
     verbose: bool = False,
-    fresh:   bool = False,
+    fresh: bool = False,
 ) -> None:
     manifest = load_manifest()
     if not manifest:
-        console.print(
-            f"[red]No manifest at {DISCOVERED_FILE}.[/red] "
-            f"Run discover.py first."
-        )
+        console.print(f"[red]No manifest at {DISCOVERED_FILE}.[/red] Run discover.py first.")
         return
 
     if limit:
         manifest = manifest[:limit]
 
     console.print(
-        f"[bold cyan]Scraping {len(manifest)} pages[/bold cyan] "
-        f"(from manifest {DISCOVERED_FILE})"
+        f"[bold cyan]Scraping {len(manifest)} pages[/bold cyan] (from manifest {DISCOVERED_FILE})"
     )
 
     # Resume support, unless --fresh
@@ -648,7 +735,7 @@ async def scrape(
             console.print(f"  Resuming: {len(already)} pages already scraped.")
 
     OUTPUT_FILE.parent.mkdir(parents=True, exist_ok=True)
-    sem    = asyncio.Semaphore(1)
+    sem = asyncio.Semaphore(1)
     last_t = [0.0]
     errors: list[tuple[str, str]] = []
     uncached = 0
@@ -664,8 +751,7 @@ async def scrape(
             task = progress.add_task("Scraping...", total=len(manifest))
             with OUTPUT_FILE.open("a", encoding="utf-8") as out_f:
                 for url, category in manifest:
-                    progress.update(task, advance=1,
-                                    description=f"[cyan]{url.split('/')[-1][:45]}")
+                    progress.update(task, advance=1, description=f"[cyan]{url.split('/')[-1][:45]}")
                     if url in already:
                         continue
                     if not is_cached(url):
@@ -676,8 +762,7 @@ async def scrape(
                         if len(page.body_text) < 80:
                             if verbose:
                                 console.print(
-                                    f"  [yellow][skip — too short][/yellow] "
-                                    f"{url.split('/')[-1]}"
+                                    f"  [yellow][skip — too short][/yellow] {url.split('/')[-1]}"
                                 )
                             continue
                         out_f.write(json.dumps(page.to_dict(), ensure_ascii=False) + "\n")
@@ -707,21 +792,23 @@ async def scrape(
         for url, err in errors[:10]:
             console.print(f"  {url}: {err}")
         if len(errors) > 10:
-            console.print(f"  ...and {len(errors)-10} more")
+            console.print(f"  ...and {len(errors) - 10} more")
 
 
 # ── CLI ───────────────────────────────────────────────────────────────────────
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Elden Ring wiki — scrape phase (parse from cache)"
     )
-    parser.add_argument("--limit", type=int, default=None,
-                        help="Scrape at most N pages from the manifest")
-    parser.add_argument("--verbose", action="store_true",
-                        help="Print each page as it is parsed")
-    parser.add_argument("--fresh", action="store_true",
-                        help="Ignore and overwrite any existing pages.jsonl")
+    parser.add_argument(
+        "--limit", type=int, default=None, help="Scrape at most N pages from the manifest"
+    )
+    parser.add_argument("--verbose", action="store_true", help="Print each page as it is parsed")
+    parser.add_argument(
+        "--fresh", action="store_true", help="Ignore and overwrite any existing pages.jsonl"
+    )
     args = parser.parse_args()
     asyncio.run(scrape(limit=args.limit, verbose=args.verbose, fresh=args.fresh))
 

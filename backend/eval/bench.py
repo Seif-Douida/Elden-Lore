@@ -16,24 +16,25 @@ Outputs:
     eval/results/bench_YYYYMMDD_HHMMSS.json
     eval/results/bench_YYYYMMDD_HHMMSS.md
 """
+
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import sys
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
 
 # Make 'backend/' the importable root regardless of CWD.
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from core.pipeline import Pipeline
 from core.generate import Generator
-
+from core.pipeline import Pipeline
 
 # ── Scoring ───────────────────────────────────────────────────────────────────
+
 
 def _norm(s: str) -> str:
     # Strip commas, normalize apostrophe variants (curly vs straight), and
@@ -48,36 +49,36 @@ def auto_score(q: dict, result, chunks: list, answer: str) -> dict:
     exp_intent = q.get("expected_intent", "")
     entity_focus = result.decision.entity_focus
 
-    entity_hit: Optional[bool] = None
+    entity_hit: bool | None = None
     if exp_entity:
         entity_hit = any(
-            _norm(exp_entity) in _norm(e) or _norm(e) in _norm(exp_entity)
-            for e in entity_focus
+            _norm(exp_entity) in _norm(e) or _norm(e) in _norm(exp_entity) for e in entity_focus
         )
 
-    intent_hit: Optional[bool] = None
+    intent_hit: bool | None = None
     if exp_intent:
         intent_hit = result.decision.intent == exp_intent
 
     # Enumeration: did the router set the right category AND did the metadata roster
     # actually populate? (validates the "how many / list all X" path end-to-end)
     exp_enum = q.get("expected_enumerate_group", "")
-    enumerate_hit: Optional[bool] = None
+    enumerate_hit: bool | None = None
     if exp_enum:
         got_enum = result.decision.enumerate_group or ""
-        enumerate_hit = (_norm(exp_enum) == _norm(got_enum)
-                         and len(getattr(result, "roster", [])) > 0)
+        enumerate_hit = (
+            _norm(exp_enum) == _norm(got_enum) and len(getattr(result, "roster", [])) > 0
+        )
 
-    top1_title_match: Optional[bool] = None
+    top1_title_match: bool | None = None
     if chunks and exp_entity:
         top1_title_match = _norm(exp_entity) in _norm(chunks[0].title)
 
-    top3_coverage: Optional[float] = None
+    top3_coverage: float | None = None
     if chunks and exp_entity:
         hits = sum(1 for c in chunks[:3] if _norm(exp_entity) in _norm(c.title))
         top3_coverage = round(hits / min(3, len(chunks)), 2)
 
-    answer_mentions: Optional[bool] = None
+    answer_mentions: bool | None = None
     if answer and exp_entity:
         answer_mentions = _norm(exp_entity) in _norm(answer)
 
@@ -105,7 +106,7 @@ def llm_judge(question: str, answer: str, llm) -> dict:
         "- grounded: 5=only verifiable Elden Ring facts, 1=obvious hallucination\n"
         "- complete: 5=fully answers the question, 1=dodges or entirely irrelevant\n"
         "- concise: 5=tight prose no filler, 1=bloated repetitive hedging\n"
-        "- flag: one short phrase for the main issue, or \"ok\"\n\n"
+        '- flag: one short phrase for the main issue, or "ok"\n\n'
         'Return only: {"grounded": N, "complete": N, "concise": N, "flag": "..."}'
     )
     try:
@@ -122,14 +123,20 @@ def llm_judge(question: str, answer: str, llm) -> dict:
 # ── Per-question run ──────────────────────────────────────────────────────────
 
 _ERROR_SCORES: dict = {
-    "entity_hit": None, "intent_hit": None, "enumerate_hit": None, "top1_title_match": None,
-    "top3_entity_coverage": None, "entity_fallback_used": False,
-    "answer_mentions_entity": None, "chunks_returned": 0,
+    "entity_hit": None,
+    "intent_hit": None,
+    "enumerate_hit": None,
+    "top1_title_match": None,
+    "top3_entity_coverage": None,
+    "entity_fallback_used": False,
+    "answer_mentions_entity": None,
+    "chunks_returned": 0,
 }
 
 
-def run_question(q: dict, pipeline: Pipeline, generator: Generator,
-                 skip_gen: bool = False, max_retries: int = 3) -> dict:
+def run_question(
+    q: dict, pipeline: Pipeline, generator: Generator, skip_gen: bool = False, max_retries: int = 3
+) -> dict:
     base = {
         "id": q.get("id", q["question"][:40]),
         "question": q["question"],
@@ -146,22 +153,27 @@ def run_question(q: dict, pipeline: Pipeline, generator: Generator,
             is_rate_limit = "429" in msg or "too many requests" in msg.lower()
             if is_rate_limit and attempt < max_retries:
                 wait = 60 * (attempt + 1)
-                print(f"  429 rate limit — waiting {wait}s before retry {attempt + 1}/{max_retries}...")
+                print(
+                    f"  429 rate limit — waiting {wait}s "
+                    f"before retry {attempt + 1}/{max_retries}..."
+                )
                 time.sleep(wait)
                 continue
             print(f"  ERROR: {type(exc).__name__}: {msg[:120]}")
             return {
                 **base,
                 "error": f"{type(exc).__name__}: {msg[:300]}",
-                "routing": {}, "retrieval": [],
+                "routing": {},
+                "retrieval": [],
                 "generation": {"answer": "", "answer_len": 0, "sources": [], "images": []},
                 "timing": {"route_ms": -1, "gen_ms": -1},
                 "auto_scores": _ERROR_SCORES,
             }
 
 
-def _run_question_inner(q: dict, pipeline: Pipeline, generator: Generator,
-                        skip_gen: bool, base: dict) -> dict:
+def _run_question_inner(
+    q: dict, pipeline: Pipeline, generator: Generator, skip_gen: bool, base: dict
+) -> dict:
     t0 = time.perf_counter()
     result = pipeline.run(q["question"])
     route_ms = int((time.perf_counter() - t0) * 1000)
@@ -221,7 +233,8 @@ def _run_question_inner(q: dict, pipeline: Pipeline, generator: Generator,
 
 # ── Markdown report ───────────────────────────────────────────────────────────
 
-def _fmt_bool(v: Optional[bool]) -> str:
+
+def _fmt_bool(v: bool | None) -> str:
     if v is None:
         return "—"
     return "✓" if v else "✗"
@@ -235,10 +248,26 @@ def build_markdown(results: list[dict], judge_mode: bool) -> str:
         by_cat.setdefault(r["category"], []).append(r)
 
     # Overall summary
-    all_entity = [r["auto_scores"]["entity_hit"] for r in results if r["auto_scores"]["entity_hit"] is not None]
-    all_intent = [r["auto_scores"]["intent_hit"] for r in results if r["auto_scores"]["intent_hit"] is not None]
-    all_enum   = [r["auto_scores"].get("enumerate_hit") for r in results if r["auto_scores"].get("enumerate_hit") is not None]
-    all_top1   = [r["auto_scores"]["top1_title_match"] for r in results if r["auto_scores"]["top1_title_match"] is not None]
+    all_entity = [
+        r["auto_scores"]["entity_hit"]
+        for r in results
+        if r["auto_scores"]["entity_hit"] is not None
+    ]
+    all_intent = [
+        r["auto_scores"]["intent_hit"]
+        for r in results
+        if r["auto_scores"]["intent_hit"] is not None
+    ]
+    all_enum = [
+        r["auto_scores"].get("enumerate_hit")
+        for r in results
+        if r["auto_scores"].get("enumerate_hit") is not None
+    ]
+    all_top1 = [
+        r["auto_scores"]["top1_title_match"]
+        for r in results
+        if r["auto_scores"]["top1_title_match"] is not None
+    ]
     _enum = f" | enumerate {sum(all_enum)}/{len(all_enum)}" if all_enum else ""
     lines.append(
         f"**Overall** — entity_hit {sum(all_entity)}/{len(all_entity)} "
@@ -250,15 +279,23 @@ def build_markdown(results: list[dict], judge_mode: bool) -> str:
         lines.append(f"\n## {cat.upper()}\n")
 
         judge_hdr = " | G | C | Cn | Flag" if judge_mode else ""
-        lines.append(f"| ID | Question | Intent | Ent✓ | Top1 | Top3 | Fallback | AnsLen{judge_hdr} |")
-        lines.append(f"|---|---|---|---|---|---|---|---{'|---|---|---|---|' if judge_mode else '|'}")
+        lines.append(
+            f"| ID | Question | Intent | Ent✓ | Top1 | Top3 | Fallback | AnsLen{judge_hdr} |"
+        )
+        lines.append(
+            f"|---|---|---|---|---|---|---|---{'|---|---|---|---|' if judge_mode else '|'}"
+        )
 
         for r in rs:
             s = r["auto_scores"]
             j = r.get("judge", {})
             intent = r["routing"].get("intent") or "--"
             intent_ok = _fmt_bool(s["intent_hit"])
-            top3 = f"{s['top3_entity_coverage']:.0%}" if s["top3_entity_coverage"] is not None else "--"
+            top3 = (
+                f"{s['top3_entity_coverage']:.0%}"
+                if s["top3_entity_coverage"] is not None
+                else "--"
+            )
             q_short = r["question"][:50].replace("|", "/")
             ans_len = r["generation"]["answer_len"]
             row = (
@@ -267,13 +304,24 @@ def build_markdown(results: list[dict], judge_mode: bool) -> str:
                 f"| {top3} | {_fmt_bool(s['entity_fallback_used'])} | {ans_len}"
             )
             if judge_mode and j:
-                row += f" | {j.get('grounded','?')} | {j.get('complete','?')} | {j.get('concise','?')} | {j.get('flag','')}"
+                row += (
+                    f" | {j.get('grounded', '?')} | {j.get('complete', '?')}"
+                    f" | {j.get('concise', '?')} | {j.get('flag', '')}"
+                )
             lines.append(row + " |")
 
         # Category aggregate
-        e_hits = [r["auto_scores"]["entity_hit"] for r in rs if r["auto_scores"]["entity_hit"] is not None]
-        i_hits = [r["auto_scores"]["intent_hit"] for r in rs if r["auto_scores"]["intent_hit"] is not None]
-        t_hits = [r["auto_scores"]["top1_title_match"] for r in rs if r["auto_scores"]["top1_title_match"] is not None]
+        e_hits = [
+            r["auto_scores"]["entity_hit"] for r in rs if r["auto_scores"]["entity_hit"] is not None
+        ]
+        i_hits = [
+            r["auto_scores"]["intent_hit"] for r in rs if r["auto_scores"]["intent_hit"] is not None
+        ]
+        t_hits = [
+            r["auto_scores"]["top1_title_match"]
+            for r in rs
+            if r["auto_scores"]["top1_title_match"] is not None
+        ]
         lines.append(
             f"\n> **{cat}**: entity {sum(e_hits)}/{len(e_hits)} "
             f"| intent {sum(i_hits)}/{len(i_hits)} "
@@ -290,7 +338,10 @@ def build_markdown(results: list[dict], judge_mode: bool) -> str:
         if s["entity_hit"] is False:
             issues.append(f"entity missed (got focus={r['routing'].get('entity_focus', [])})")
         if s["intent_hit"] is False:
-            issues.append(f"intent wrong (got={r['routing'].get('intent', '?')}, expected={r['expected_intent']})")
+            issues.append(
+                f"intent wrong (got={r['routing'].get('intent', '?')}, "
+                f"expected={r['expected_intent']})"
+            )
         if s["top1_title_match"] is False and r["retrieval"]:
             issues.append(f"top chunk = '{r['retrieval'][0]['title']}'")
         if s["entity_fallback_used"]:
@@ -333,19 +384,35 @@ def build_markdown(results: list[dict], judge_mode: bool) -> str:
 
 # ── Main ─────────────────────────────────────────────────────────────────────
 
+
 def main() -> None:
     p = argparse.ArgumentParser(description="Elden Path RAG benchmark")
-    p.add_argument("--questions", default=str(Path(__file__).parent / "questions.json"),
-                   help="Path to benchmark questions JSON")
-    p.add_argument("--judge", action="store_true",
-                   help="Use the configured LLM as judge for answer quality")
-    p.add_argument("--no-gen", action="store_true",
-                   help="Skip generation (routing + retrieval diagnostics only, much faster)")
-    p.add_argument("-q", "--single", metavar="QUESTION",
-                   help="Run a single ad-hoc question instead of the full set")
+    p.add_argument(
+        "--questions",
+        default=str(Path(__file__).parent / "questions.json"),
+        help="Path to benchmark questions JSON",
+    )
+    p.add_argument(
+        "--judge", action="store_true", help="Use the configured LLM as judge for answer quality"
+    )
+    p.add_argument(
+        "--no-gen",
+        action="store_true",
+        help="Skip generation (routing + retrieval diagnostics only, much faster)",
+    )
+    p.add_argument(
+        "-q",
+        "--single",
+        metavar="QUESTION",
+        help="Run a single ad-hoc question instead of the full set",
+    )
     p.add_argument("-k", type=int, default=8, help="Number of chunks to retrieve")
-    p.add_argument("--delay", type=float, default=3.0,
-                   help="Seconds to sleep between questions (avoids NIM rate limits, default 3)")
+    p.add_argument(
+        "--delay",
+        type=float,
+        default=3.0,
+        help="Seconds to sleep between questions (avoids NIM rate limits, default 3)",
+    )
     args = p.parse_args()
 
     print("Elden Path - RAG Benchmark")
@@ -357,13 +424,20 @@ def main() -> None:
     judge_fn = None
     if args.judge:
         from core.llm import get_chat_llm
-        _judge_llm = get_chat_llm()
-        judge_fn = lambda q, a: llm_judge(q, a, _judge_llm)
+
+        judge_fn = functools.partial(llm_judge, llm=get_chat_llm())
         print("LLM judge enabled")
 
     if args.single:
-        questions = [{"id": "adhoc", "question": args.single, "category": "adhoc",
-                      "expected_entity": "", "expected_intent": ""}]
+        questions = [
+            {
+                "id": "adhoc",
+                "question": args.single,
+                "category": "adhoc",
+                "expected_entity": "",
+                "expected_intent": "",
+            }
+        ]
     else:
         with open(args.questions, encoding="utf-8") as f:
             questions = json.load(f)
@@ -386,15 +460,24 @@ def main() -> None:
         # Inline status (ASCII only — Windows console CP1252 compatibility)
         s = r["auto_scores"]
         bits = []
-        if s["entity_hit"] is True:    bits.append("entity:OK")
-        elif s["entity_hit"] is False: bits.append("entity:FAIL")
-        if s["intent_hit"] is True:    bits.append("intent:OK")
-        elif s["intent_hit"] is False: bits.append("intent:FAIL")
-        if s.get("enumerate_hit") is True:    bits.append("enum:OK")
-        elif s.get("enumerate_hit") is False: bits.append("enum:FAIL")
-        if s["top1_title_match"] is True:    bits.append("top1:OK")
-        elif s["top1_title_match"] is False: bits.append("top1:FAIL")
-        if s["entity_fallback_used"]: bits.append("FALLBACK")
+        if s["entity_hit"] is True:
+            bits.append("entity:OK")
+        elif s["entity_hit"] is False:
+            bits.append("entity:FAIL")
+        if s["intent_hit"] is True:
+            bits.append("intent:OK")
+        elif s["intent_hit"] is False:
+            bits.append("intent:FAIL")
+        if s.get("enumerate_hit") is True:
+            bits.append("enum:OK")
+        elif s.get("enumerate_hit") is False:
+            bits.append("enum:FAIL")
+        if s["top1_title_match"] is True:
+            bits.append("top1:OK")
+        elif s["top1_title_match"] is False:
+            bits.append("top1:FAIL")
+        if s["entity_fallback_used"]:
+            bits.append("FALLBACK")
         print("  " + (" ".join(bits) if bits else "--"))
 
     # Write outputs — JSON first so data is saved even if markdown render fails
@@ -402,7 +485,7 @@ def main() -> None:
     out_dir.mkdir(exist_ok=True)
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     json_path = out_dir / f"bench_{ts}.json"
-    md_path   = out_dir / f"bench_{ts}.md"
+    md_path = out_dir / f"bench_{ts}.md"
 
     with open(json_path, "w", encoding="utf-8") as f:
         json.dump(results, f, ensure_ascii=False, indent=2)

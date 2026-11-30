@@ -7,10 +7,12 @@ asyncpg driver. A FastAPI dependency yields a session per request.
 
 from __future__ import annotations
 
-from typing import AsyncIterator
+from collections.abc import AsyncIterator
 
 from sqlalchemy.ext.asyncio import (
-    AsyncSession, async_sessionmaker, create_async_engine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
 )
 
 from api.config import get_settings
@@ -36,7 +38,7 @@ def build_engine() -> None:
         _settings.database_url,
         pool_size=5,
         max_overflow=5,
-        pool_pre_ping=True,   # validate connections (Supabase closes idle ones)
+        pool_pre_ping=True,  # validate connections (Supabase closes idle ones)
         echo=False,
     )
     _sessionmaker = async_sessionmaker(_engine, expire_on_commit=False)

@@ -62,9 +62,9 @@ for _noisy in ("google_genai.models", "google_genai._api_client"):
 NVIDIA_API_KEY = os.getenv("NVIDIA_API_KEY") or None
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY") or None
 
-NIM_MODEL        = os.getenv("NIM_MODEL", "nvidia/nemotron-3-ultra-550b-a55b")
+NIM_MODEL = os.getenv("NIM_MODEL", "nvidia/nemotron-3-ultra-550b-a55b")
 NIM_ROUTER_MODEL = os.getenv("NIM_ROUTER_MODEL", "meta/llama-3.1-8b-instruct")
-GEMINI_MODEL     = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
 # Per-tier retry budget for the Google SDK. The default is 6, which — with
 # exponential backoff — means a couple of transient 500s can burn 15-25s hammering
@@ -88,8 +88,11 @@ GEMINI_MAX_RETRIES = int(os.getenv("GEMINI_MAX_RETRIES", "2"))
 _DEFAULT_GEN_ORDER = ["gemini:gemma-4-26b-a4b-it", "gemini:gemma-4-31b-it", "nim"]
 # Router needs structured output (Gemma via JSON mode, NIM-8B via function-calling —
 # handled per-tier in get_structured_llm).
-_DEFAULT_ROUTER_ORDER = ["gemini:gemma-4-26b-a4b-it", "gemini:gemma-4-31b-it",
-                         "nim:meta/llama-3.1-8b-instruct"]
+_DEFAULT_ROUTER_ORDER = [
+    "gemini:gemma-4-26b-a4b-it",
+    "gemini:gemma-4-31b-it",
+    "nim:meta/llama-3.1-8b-instruct",
+]
 
 
 def _parse_order(raw: str | None, default: list[str]) -> list[str]:
@@ -109,7 +112,7 @@ def _parse_spec(spec: str) -> tuple[str, str | None]:
     return spec.lower(), None
 
 
-GEN_TIER_ORDER    = _parse_order(os.getenv("GEN_TIER_ORDER"), _DEFAULT_GEN_ORDER)
+GEN_TIER_ORDER = _parse_order(os.getenv("GEN_TIER_ORDER"), _DEFAULT_GEN_ORDER)
 ROUTER_TIER_ORDER = _parse_order(os.getenv("ROUTER_TIER_ORDER"), _DEFAULT_ROUTER_ORDER)
 
 
@@ -120,32 +123,51 @@ ROUTER_TIER_ORDER = _parse_order(os.getenv("ROUTER_TIER_ORDER"), _DEFAULT_ROUTER
 
 def _retryable_exceptions() -> tuple[type[BaseException], ...]:
     excs: list[type[BaseException]] = [
+<<<<<<< Updated upstream
         ConnectionError, TimeoutError,
+=======
+        ConnectionError,
+        TimeoutError,
+        ProviderRateLimitError,
+>>>>>>> Stashed changes
     ]
     # requests library (used by the NIM/langchain-nvidia-ai-endpoints client)
     try:
         import requests.exceptions as req_exc
-        excs += [req_exc.Timeout, req_exc.ReadTimeout, req_exc.ConnectionError,
-                 req_exc.ConnectTimeout]
+
+        excs += [
+            req_exc.Timeout,
+            req_exc.ReadTimeout,
+            req_exc.ConnectionError,
+            req_exc.ConnectTimeout,
+        ]
     except Exception:
         pass
     # httpx errors (used by most providers under the hood)
     try:
         import httpx
+
         excs += [httpx.TimeoutException, httpx.ConnectError, httpx.RemoteProtocolError]
     except Exception:
         pass
     # OpenAI-style errors surfaced by the NIM integration
     try:
-        from openai import RateLimitError, APITimeoutError, APIConnectionError, InternalServerError
+        from openai import APIConnectionError, APITimeoutError, InternalServerError, RateLimitError
+
         excs += [RateLimitError, APITimeoutError, APIConnectionError, InternalServerError]
     except Exception:
         pass
     # Google API errors (legacy google.api_core path — embeddings/older clients)
     try:
         from google.api_core.exceptions import (
-            ResourceExhausted, ServiceUnavailable, DeadlineExceeded, InternalServerError as GISE,
+            DeadlineExceeded,
+            ResourceExhausted,
+            ServiceUnavailable,
         )
+        from google.api_core.exceptions import (
+            InternalServerError as GISE,
+        )
+
         excs += [ResourceExhausted, ServiceUnavailable, DeadlineExceeded, GISE]
     except Exception:
         pass
@@ -155,8 +177,14 @@ def _retryable_exceptions() -> tuple[type[BaseException], ...]:
     # it as retryable means any Gemini outage/quota gracefully drops to the next
     # tier instead of a hard "Generation failed".
     try:
+<<<<<<< Updated upstream
         from google.genai.errors import APIError as GenAIAPIError
         excs += [GenAIAPIError]
+=======
+        from google.genai.errors import ServerError as GenAIServerError
+
+        excs += [GenAIServerError]
+>>>>>>> Stashed changes
     except Exception:
         pass
     return tuple(excs)
@@ -164,10 +192,12 @@ def _retryable_exceptions() -> tuple[type[BaseException], ...]:
 
 # ── Tier builders (each returns a model or None if unconfigured) ───────────────
 
+
 def _build_nim(temperature: float, model: str | None = None):
     if not NVIDIA_API_KEY:
         return None
     from langchain_nvidia_ai_endpoints import ChatNVIDIA
+
     return ChatNVIDIA(
         model=model or NIM_MODEL,
         api_key=NVIDIA_API_KEY,
@@ -182,9 +212,10 @@ def _gemini_safety():
     queries (a plain 'where is Moonveil?' tripped PROHIBITED_CONTENT). Only the 4
     categories this endpoint accepts."""
     from langchain_google_genai import HarmBlockThreshold, HarmCategory
+
     return {
-        HarmCategory.HARM_CATEGORY_HARASSMENT:        HarmBlockThreshold.BLOCK_NONE,
-        HarmCategory.HARM_CATEGORY_HATE_SPEECH:       HarmBlockThreshold.BLOCK_NONE,
+        HarmCategory.HARM_CATEGORY_HARASSMENT: HarmBlockThreshold.BLOCK_NONE,
+        HarmCategory.HARM_CATEGORY_HATE_SPEECH: HarmBlockThreshold.BLOCK_NONE,
         HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT: HarmBlockThreshold.BLOCK_NONE,
         HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT: HarmBlockThreshold.BLOCK_NONE,
     }
@@ -199,7 +230,7 @@ def _build_gemini(temperature: float, model: str | None = None):
         google_api_key=GOOGLE_API_KEY,
         temperature=temperature,
         safety_settings=_gemini_safety(),
-        max_retries=GEMINI_MAX_RETRIES,   # fail over to the next tier fast (see above)
+        max_retries=GEMINI_MAX_RETRIES,  # fail over to the next tier fast (see above)
         # Gemma 4 is a REASONING model — by default it streams a long hidden
         # 'thinking' block before the answer (10-30s of invisible latency, which
         # looked like hangs). thinking_level='minimal' produces zero thought
@@ -253,6 +284,7 @@ def _chain(runnables: list):
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
+
 def get_chat_llm(temperature: float = 0.7):
     """General chat / streaming model (chat endpoint, summariser). Plain (no
     structured output). Tier order from GEN_TIER_ORDER."""
@@ -276,14 +308,18 @@ def get_structured_llm(schema, temperature: float = 0.0, order: list[str] | None
         # DNS, outage) that must NOT crash startup: skip the tier, keep the others.
         try:
             wrapped.append(
-                llm.with_structured_output(schema, method=method) if method
+                llm.with_structured_output(schema, method=method)
+                if method
                 else llm.with_structured_output(schema)
             )
         except Exception as e:  # noqa: BLE001
             import logging
+
             logging.getLogger("core.llm").warning(
                 "structured tier %s:%s unavailable at build (%s) — skipping",
-                provider, model, type(e).__name__,
+                provider,
+                model,
+                type(e).__name__,
             )
     return _chain(wrapped)
 
@@ -310,8 +346,10 @@ def configured_tiers() -> list[str]:
 
 # ── CLI smoke test ────────────────────────────────────────────────────────────
 
+
 def _smoke_test(prompt: str) -> None:
     from rich.console import Console
+
     console = Console()
 
     tiers = configured_tiers()
@@ -337,9 +375,14 @@ def _smoke_test(prompt: str) -> None:
 
 if __name__ == "__main__":
     import argparse
+
     parser = argparse.ArgumentParser(description="Smoke-test the LLM layer")
-    parser.add_argument("prompt", nargs="*",
-                        default=["Say hello as a wise Elden Ring sage in one sentence."])
+    parser.add_argument(
+        "prompt", nargs="*", default=["Say hello as a wise Elden Ring sage in one sentence."]
+    )
     args = parser.parse_args()
-    _smoke_test(" ".join(args.prompt) if args.prompt else
-                "Say hello as a wise Elden Ring sage in one sentence.")
+    _smoke_test(
+        " ".join(args.prompt)
+        if args.prompt
+        else "Say hello as a wise Elden Ring sage in one sentence."
+    )

@@ -35,7 +35,7 @@ def main() -> None:
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
-    pages = [json.loads(l) for l in PAGES_FILE.open(encoding="utf-8")]
+    pages = [json.loads(line) for line in PAGES_FILE.open(encoding="utf-8")]
     dlc_by_url = {p["url"]: _is_dlc(p) for p in pages if p.get("url")}
     print(f"pages: {len(pages)}  DLC pages: {sum(dlc_by_url.values())}")
 
@@ -43,7 +43,7 @@ def main() -> None:
         print(f"[error] no payloads at {PAYLOADS_FILE} (run embed.py first)")
         return
 
-    payloads = [json.loads(l) for l in PAYLOADS_FILE.open(encoding="utf-8")]
+    payloads = [json.loads(line) for line in PAYLOADS_FILE.open(encoding="utf-8")]
     changed = 0
     for p in payloads:
         new = dlc_by_url.get(p.get("url"), False)

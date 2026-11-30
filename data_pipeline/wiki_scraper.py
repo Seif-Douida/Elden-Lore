@@ -19,7 +19,8 @@ Strategy:
 
   Breadcrumb contract:
     - Current page breadcrumb:  ["World Information", "Locations", "Caelid"]
-    - Candidate link leads to:  ["World Information", "Locations", "Caelid", "Sellia Crystal Tunnel"]
+    - Candidate link leads to:  ["World Information", "Locations", "Caelid",
+                                 "Sellia Crystal Tunnel"]
     - "Sellia Crystal Tunnel" breadcrumb STARTS WITH current → follow it ✓
     - Candidate link leads to:  ["World Information", "Creatures & Enemies", "Radahn"]
     - Does NOT start with current → skip ✗
@@ -46,40 +47,41 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
+import os
 import re
 import time
-import hashlib
 from collections import defaultdict
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Optional
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlparse
 
 import httpx
 from bs4 import BeautifulSoup, Tag
-from tenacity import (
-    retry, stop_after_attempt, wait_exponential, retry_if_exception_type,
-)
-from rich.console import Console
-from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, TaskProgressColumn
 from dotenv import load_dotenv
-import os
+from rich.console import Console
+from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
+from tenacity import (
+    retry,
+    retry_if_exception_type,
+    stop_after_attempt,
+    wait_exponential,
+)
 
 load_dotenv()
 console = Console()
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 
-BASE_URL    = "https://eldenring.wiki.fextralife.com"
-RATE_LIMIT  = float(os.getenv("WIKI_RATE_LIMIT_SECONDS", "1.2"))
-CACHE_DIR   = Path("data_pipeline/data/cache")
+BASE_URL = "https://eldenring.wiki.fextralife.com"
+RATE_LIMIT = float(os.getenv("WIKI_RATE_LIMIT_SECONDS", "1.2"))
+CACHE_DIR = Path("data_pipeline/data/cache")
 OUTPUT_FILE = Path("data_pipeline/data/pages.jsonl")
 DISCOVERED_FILE = Path("data_pipeline/data/discovered_urls.jsonl")
 NO_BREADCRUMB_FILE = Path("data_pipeline/data/no_breadcrumb.txt")
-USER_AGENT  = (
-    "EldenRingRAGBot/1.0 (portfolio project; educational use; "
-    "respectful scraping at ~1 req/sec)"
+USER_AGENT = (
+    "EldenRingRAGBot/1.0 (portfolio project; educational use; respectful scraping at ~1 req/sec)"
 )
 
 # Maximum recursion depth as a safety net against unexpected cycles.
@@ -91,12 +93,12 @@ MAX_DEPTH = 8
 # recursively as long as their breadcrumb extends the parent's.
 
 ENTRY_POINTS: list[tuple[str, str]] = [
-    ("/World+Information",        "location"),   # Locations, NPCs, Bosses, Lore, Merchants
-    ("/Equipment+&+Magic",        "item"),        # Weapons, Armor, Spells, Talismans, etc.
-    ("/Character+Information",    "lore"),        # Classes, Stats, Status Effects
-    ("/Guides+&+Walkthroughs",    "quest"),       # Walkthrough, Side Quests, Endings, Crafting
+    ("/World+Information", "location"),  # Locations, NPCs, Bosses, Lore, Merchants
+    ("/Equipment+&+Magic", "item"),  # Weapons, Armor, Spells, Talismans, etc.
+    ("/Character+Information", "lore"),  # Classes, Stats, Status Effects
+    ("/Guides+&+Walkthroughs", "quest"),  # Walkthrough, Side Quests, Endings, Crafting
     # Test / partial entry points (use via --entry):
-    ("/Caelid",                   "location"),    # single region, for testing the DFS
+    ("/Caelid", "location"),  # single region, for testing the DFS
 ]
 
 # ── Category refinement from breadcrumb keywords ──────────────────────────────
@@ -105,68 +107,70 @@ ENTRY_POINTS: list[tuple[str, str]] = [
 
 BREADCRUMB_CATEGORY_MAP: list[tuple[str, str]] = [
     # Ordered from most specific to least specific
-    ("Bosses",              "boss"),
-    ("Creatures",           "boss"),
-    ("Enemies",             "boss"),
-    ("NPCs",                "quest"),
-    ("Merchants",           "quest"),
-    ("Side Quests",         "quest"),
-    ("Quests",              "quest"),
-    ("Walkthrough",         "quest"),
-    ("Endings",             "quest"),
-    ("Crafting",            "quest"),
-    ("Locations",           "location"),
-    ("Sites of Grace",      "location"),
-    ("Legacy Dungeons",     "location"),
-    ("Lore",                "lore"),
-    ("Weapons",             "item"),
-    ("Armor",               "item"),
-    ("Shields",             "item"),
-    ("Talismans",           "item"),
-    ("Sorceries",           "item"),
-    ("Incantations",        "item"),
-    ("Spirit Ashes",        "item"),
-    ("Ashes of War",        "item"),
-    ("Skills",              "item"),
-    ("Upgrades",            "item"),
-    ("Key Items",           "item"),
-    ("Consumables",         "item"),
-    ("Stats",               "lore"),
-    ("Status Effects",      "lore"),
-    ("Classes",             "lore"),
-    ("Character",           "lore"),
+    ("Bosses", "boss"),
+    ("Creatures", "boss"),
+    ("Enemies", "boss"),
+    ("NPCs", "quest"),
+    ("Merchants", "quest"),
+    ("Side Quests", "quest"),
+    ("Quests", "quest"),
+    ("Walkthrough", "quest"),
+    ("Endings", "quest"),
+    ("Crafting", "quest"),
+    ("Locations", "location"),
+    ("Sites of Grace", "location"),
+    ("Legacy Dungeons", "location"),
+    ("Lore", "lore"),
+    ("Weapons", "item"),
+    ("Armor", "item"),
+    ("Shields", "item"),
+    ("Talismans", "item"),
+    ("Sorceries", "item"),
+    ("Incantations", "item"),
+    ("Spirit Ashes", "item"),
+    ("Ashes of War", "item"),
+    ("Skills", "item"),
+    ("Upgrades", "item"),
+    ("Key Items", "item"),
+    ("Consumables", "item"),
+    ("Stats", "lore"),
+    ("Status Effects", "lore"),
+    ("Classes", "lore"),
+    ("Character", "lore"),
     ("General Information", "lore"),
 ]
 
 # ── Pages to never scrape ─────────────────────────────────────────────────────
 
-SKIP_PATHS: frozenset[str] = frozenset({
-    "/Interactive+Map",
-    "/Maps",
-    "/Elden+Ring+Wiki",
-    "/Patch+Notes",
-    "/Controls",
-    "/Multiplayer+Coop+and+Online",
-    "/Online+Information",
-    "/PvP",
-    "/PvE+Builds",
-    "/PvP+Builds",
-    "/Builds",
-    "/Player+Trade",
-    "/Build+Calculator",
-    "/Summon+Range+Calculator",
-    "/New+Game+Plus",
-    "/Nightreign",
-    "/Elden+Ring+Movie",
-    "/Elden+Ring+Tarnished+Edition",
-    "/Multiplayer+Items",
-    "/Gestures",
-    "/Rebirth",
-    "/todo",
-    "/Trophy+&+Achievement+Guide",
-    "/Wiki+Shop",
-    "/Covenants",
-})
+SKIP_PATHS: frozenset[str] = frozenset(
+    {
+        "/Interactive+Map",
+        "/Maps",
+        "/Elden+Ring+Wiki",
+        "/Patch+Notes",
+        "/Controls",
+        "/Multiplayer+Coop+and+Online",
+        "/Online+Information",
+        "/PvP",
+        "/PvE+Builds",
+        "/PvP+Builds",
+        "/Builds",
+        "/Player+Trade",
+        "/Build+Calculator",
+        "/Summon+Range+Calculator",
+        "/New+Game+Plus",
+        "/Nightreign",
+        "/Elden+Ring+Movie",
+        "/Elden+Ring+Tarnished+Edition",
+        "/Multiplayer+Items",
+        "/Gestures",
+        "/Rebirth",
+        "/todo",
+        "/Trophy+&+Achievement+Guide",
+        "/Wiki+Shop",
+        "/Covenants",
+    }
+)
 
 SKIP_URL_FRAGMENTS: tuple[str, ...] = (
     "action=",
@@ -180,30 +184,33 @@ SKIP_URL_FRAGMENTS: tuple[str, ...] = (
 
 # Domains that are NOT the Elden Ring wiki (other fextralife wikis, etc.)
 # Checked against parsed.netloc, not the full URL string
-SKIP_DOMAINS: frozenset[str] = frozenset({
-    "fextralife.com",                    # root domain (shop, forums, blog)
-    "darksouls3.wiki.fextralife.com",
-    "darksouls.wiki.fextralife.com",
-    "bloodborne.wiki.fextralife.com",
-    "sekiro.wiki.fextralife.com",
-})
+SKIP_DOMAINS: frozenset[str] = frozenset(
+    {
+        "fextralife.com",  # root domain (shop, forums, blog)
+        "darksouls3.wiki.fextralife.com",
+        "darksouls.wiki.fextralife.com",
+        "bloodborne.wiki.fextralife.com",
+        "sekiro.wiki.fextralife.com",
+    }
+)
 
 
 # ── Data model ────────────────────────────────────────────────────────────────
 
+
 @dataclass
 class WikiPage:
-    url:               str
-    title:             str
-    category:          str
-    breadcrumb:        list[str]   # e.g. ["World Information", "Locations", "Caelid"]
-    body_text:         str
-    infobox:           dict[str, str]
-    dialogue:          list[str]
+    url: str
+    title: str
+    category: str
+    breadcrumb: list[str]  # e.g. ["World Information", "Locations", "Caelid"]
+    body_text: str
+    infobox: dict[str, str]
+    dialogue: list[str]
     item_descriptions: list[str]
-    image_url:         Optional[str]
-    internal_links:    list[str]
-    scraped_at:        float = field(default_factory=time.time)
+    image_url: str | None
+    internal_links: list[str]
+    scraped_at: float = field(default_factory=time.time)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -211,11 +218,12 @@ class WikiPage:
 
 # ── HTTP client ───────────────────────────────────────────────────────────────
 
+
 def build_client() -> httpx.AsyncClient:
     return httpx.AsyncClient(
         headers={
-            "User-Agent":      USER_AGENT,
-            "Accept":          "text/html,application/xhtml+xml",
+            "User-Agent": USER_AGENT,
+            "Accept": "text/html,application/xhtml+xml",
             "Accept-Language": "en-US,en;q=0.9",
         },
         follow_redirects=True,
@@ -237,11 +245,12 @@ async def _fetch(client: httpx.AsyncClient, url: str) -> str:
 
 # ── Cache ─────────────────────────────────────────────────────────────────────
 
+
 def _cache_path(url: str) -> Path:
     return CACHE_DIR / f"{hashlib.md5(url.encode()).hexdigest()}.html"
 
 
-def _read_cache(url: str) -> Optional[str]:
+def _read_cache(url: str) -> str | None:
     p = _cache_path(url)
     return p.read_text(encoding="utf-8", errors="replace") if p.exists() else None
 
@@ -278,7 +287,8 @@ async def fetch(
 
 # ── URL helpers ───────────────────────────────────────────────────────────────
 
-def to_absolute(href: str) -> Optional[str]:
+
+def to_absolute(href: str) -> str | None:
     """Convert any href to a clean absolute URL, or None if invalid."""
     if not href:
         return None
@@ -329,6 +339,7 @@ def is_wiki_page(url: str) -> bool:
 
 
 # ── Breadcrumb parsing ────────────────────────────────────────────────────────
+
 
 def extract_breadcrumb(soup: BeautifulSoup) -> list[str]:
     """
@@ -397,11 +408,12 @@ def breadcrumb_extends(parent: list[str], child: list[str]) -> bool:
     if not parent:
         return True
     if not child:
-        return True   # no breadcrumb — accept but caller stops recursion
-    return child[:len(parent)] == parent
+        return True  # no breadcrumb — accept but caller stops recursion
+    return child[: len(parent)] == parent
 
 
 # ── Category inference from breadcrumb ───────────────────────────────────────
+
 
 def infer_category(breadcrumb: list[str], default: str) -> str:
     """
@@ -419,15 +431,26 @@ def infer_category(breadcrumb: list[str], default: str) -> str:
 # ── HTML parsing — noise stripping ───────────────────────────────────────────
 
 NOISE_SELECTORS: list[str] = [
-    "div#wiki-commentslist", "div.wiki-commentslist",
-    "div.comments", "div#comments",
+    "div#wiki-commentslist",
+    "div.wiki-commentslist",
+    "div.comments",
+    "div#comments",
     "div#wiki-content-block > div.col-sm-3",
-    "nav", "div.wiki-nav", "div#header", "header",
-    "div#footer", "footer",
-    "div.ads", "div.adsbygoogle", "div[class*='ad-']", "div[class*='social']",
-    "span.wiki-edit", "div.wiki-page-edit",
+    "nav",
+    "div.wiki-nav",
+    "div#header",
+    "header",
+    "div#footer",
+    "footer",
+    "div.ads",
+    "div.adsbygoogle",
+    "div[class*='ad-']",
+    "div[class*='social']",
+    "span.wiki-edit",
+    "div.wiki-page-edit",
     "div.wiki-page-discussion",
-    "div.wiki-rating", "div[class*='rating']",
+    "div.wiki-rating",
+    "div[class*='rating']",
     "div#wiki-content-block div.toc",
     "div#breadcrumbs-container",  # strip breadcrumb from body text
 ]
@@ -444,6 +467,7 @@ def strip_noise(soup: BeautifulSoup) -> None:
 
 # ── Text normalisation ────────────────────────────────────────────────────────
 
+
 def normalise(text: str) -> str:
     text = text.replace("\xa0", " ")
     text = re.sub(r"[ \t]+", " ", text)
@@ -452,6 +476,7 @@ def normalise(text: str) -> str:
 
 
 # ── Page title ────────────────────────────────────────────────────────────────
+
 
 def extract_title(soup: BeautifulSoup) -> str:
     # Confirmed selector: <a id="page-title"> inside <h1>
@@ -469,7 +494,8 @@ def extract_title(soup: BeautifulSoup) -> str:
 
 # ── Image ─────────────────────────────────────────────────────────────────────
 
-def extract_image_url(soup: BeautifulSoup) -> Optional[str]:
+
+def extract_image_url(soup: BeautifulSoup) -> str | None:
     for sel in [
         "div.infobox img",
         "div#wiki-content-block img",
@@ -495,6 +521,7 @@ def extract_image_url(soup: BeautifulSoup) -> Optional[str]:
 
 
 # ── Infobox ───────────────────────────────────────────────────────────────────
+
 
 def _is_nav_list(text: str) -> bool:
     """True if text is a ♦-separated navigation link list."""
@@ -569,7 +596,7 @@ def extract_dialogue(soup: BeautifulSoup) -> list[str]:
 
 # ── Item descriptions ─────────────────────────────────────────────────────────
 
-_DESC_RE  = re.compile(r"description|lore text|flavou?r|in-game", re.I)
+_DESC_RE = re.compile(r"description|lore text|flavou?r|in-game", re.I)
 _DESC_MIN = 40
 
 
@@ -609,8 +636,7 @@ def extract_item_descriptions(soup: BeautifulSoup) -> list[str]:
             cells = row.find_all("td")
             if cells:
                 longest = max(
-                    (c.get_text(separator=" ", strip=True) for c in cells),
-                    key=len, default=""
+                    (c.get_text(separator=" ", strip=True) for c in cells), key=len, default=""
                 )
                 if len(longest) >= _DESC_MIN:
                     _add(longest)
@@ -620,14 +646,12 @@ def extract_item_descriptions(soup: BeautifulSoup) -> list[str]:
 
 # ── Body text ─────────────────────────────────────────────────────────────────
 
+
 def _is_nav_diamond(text: str) -> bool:
     if "♦" not in text or text.count("♦") < 2:
         return False
     segs = [s.strip() for s in text.split("♦") if s.strip()]
-    return (
-        len(segs) >= 2
-        and sum(1 for s in segs if s and s[0].isupper()) / len(segs) > 0.7
-    )
+    return len(segs) >= 2 and sum(1 for s in segs if s and s[0].isupper()) / len(segs) > 0.7
 
 
 def extract_body_text(soup: BeautifulSoup) -> str:
@@ -646,6 +670,7 @@ def extract_body_text(soup: BeautifulSoup) -> str:
 
 
 # ── Internal links ────────────────────────────────────────────────────────────
+
 
 def extract_content_links(soup: BeautifulSoup, exclude_tables: bool = False) -> list[str]:
     """
@@ -701,6 +726,7 @@ def extract_content_links(soup: BeautifulSoup, exclude_tables: bool = False) -> 
 
 # ── Full page parser ──────────────────────────────────────────────────────────
 
+
 def parse_page(html: str, url: str, category: str) -> WikiPage:
     soup = BeautifulSoup(html, "lxml")
 
@@ -729,6 +755,7 @@ def parse_page(html: str, url: str, category: str) -> WikiPage:
 
 # ── Breadcrumb-recursive crawler ──────────────────────────────────────────────
 
+
 def _log_no_breadcrumb(url: str, no_crumb: set[str]) -> None:
     """Record a URL that has no breadcrumb for later review (deduplicated)."""
     if url in no_crumb:
@@ -740,17 +767,17 @@ def _log_no_breadcrumb(url: str, no_crumb: set[str]) -> None:
 
 
 async def crawl_recursive(
-    client:        httpx.AsyncClient,
-    sem:           asyncio.Semaphore,
-    last_t:        list[float],
-    url:           str,
-    parent_crumb:  list[str],       # breadcrumb of the page we came from
+    client: httpx.AsyncClient,
+    sem: asyncio.Semaphore,
+    last_t: list[float],
+    url: str,
+    parent_crumb: list[str],  # breadcrumb of the page we came from
     base_category: str,
-    discovered:    dict[str, str],
-    no_crumb:      set[str],         # URLs with no breadcrumb, logged for review
-    limit:         Optional[int] = None,
-    verbose:       bool = False,
-    depth:         int = 0,
+    discovered: dict[str, str],
+    no_crumb: set[str],  # URLs with no breadcrumb, logged for review
+    limit: int | None = None,
+    verbose: bool = False,
+    depth: int = 0,
 ) -> None:
     """
     True one-level DFS using the breadcrumb as the descent rule.
@@ -805,7 +832,7 @@ async def crawl_recursive(
         # AND share the full parent prefix.
         if len(current_crumb) != len(parent_crumb) + 1:
             return
-        if current_crumb[:len(parent_crumb)] != parent_crumb:
+        if current_crumb[: len(parent_crumb)] != parent_crumb:
             return
 
         category = infer_category(current_crumb, base_category)
@@ -844,12 +871,13 @@ async def crawl_recursive(
 
 # ── Discovery orchestrator ────────────────────────────────────────────────────
 
+
 async def discover_urls(
-    client:  httpx.AsyncClient,
-    sem:     asyncio.Semaphore,
-    last_t:  list[float],
-    entry:   Optional[str] = None,
-    limit:   Optional[int] = None,
+    client: httpx.AsyncClient,
+    sem: asyncio.Semaphore,
+    last_t: list[float],
+    entry: str | None = None,
+    limit: int | None = None,
     verbose: bool = False,
 ) -> dict[str, str]:
     """
@@ -882,8 +910,7 @@ async def discover_urls(
     for path, base_category in entries:
         entry_url = BASE_URL + path
         console.print(
-            f"\n[bold cyan]Entry point:[/bold cyan] {path} "
-            f"(base category: {base_category})"
+            f"\n[bold cyan]Entry point:[/bold cyan] {path} (base category: {base_category})"
         )
         before = len(discovered)
 
@@ -892,7 +919,7 @@ async def discover_urls(
             sem=sem,
             last_t=last_t,
             url=entry_url,
-            parent_crumb=[],          # entry point is the root; its own crumb is read inside
+            parent_crumb=[],  # entry point is the root; its own crumb is read inside
             base_category=base_category,
             discovered=discovered,
             no_crumb=no_crumb,
@@ -906,10 +933,7 @@ async def discover_urls(
         if limit is not None and len(discovered) >= limit:
             break
 
-    console.print(
-        f"\n[bold green]Discovery complete:[/bold green] "
-        f"{len(discovered)} total URLs"
-    )
+    console.print(f"\n[bold green]Discovery complete:[/bold green] {len(discovered)} total URLs")
     if no_crumb:
         console.print(
             f"[yellow]{len(no_crumb)} pages had no breadcrumb[/yellow] "
@@ -926,6 +950,7 @@ async def discover_urls(
 
 
 # ── Main scraper ──────────────────────────────────────────────────────────────
+
 
 def _save_discovered(url_map: dict[str, str]) -> None:
     """Persist the discovery result so scraping can run later from cache."""
@@ -951,12 +976,12 @@ def _load_discovered() -> dict[str, str]:
 
 
 async def scrape(
-    limit:         Optional[int] = None,
-    dry_run:       bool = False,
-    entry:         Optional[str] = None,
-    verbose:       bool = False,
+    limit: int | None = None,
+    dry_run: bool = False,
+    entry: str | None = None,
+    verbose: bool = False,
     discover_only: bool = False,
-    scrape_only:   bool = False,
+    scrape_only: bool = False,
 ) -> None:
     """
     Two-phase pipeline:
@@ -976,7 +1001,7 @@ async def scrape(
     OUTPUT_FILE.parent.mkdir(parents=True, exist_ok=True)
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
-    sem    = asyncio.Semaphore(1)
+    sem = asyncio.Semaphore(1)
     last_t = [0.0]
 
     async with build_client() as client:
@@ -1005,9 +1030,7 @@ async def scrape(
             urls = urls[:limit]
 
         if dry_run:
-            console.print(
-                f"\n[yellow]Dry run — would scrape {len(urls)} pages.[/yellow]\n"
-            )
+            console.print(f"\n[yellow]Dry run — would scrape {len(urls)} pages.[/yellow]\n")
             by_cat: dict[str, list[str]] = defaultdict(list)
             for u, c in urls:
                 by_cat[c].append(u)
@@ -1016,7 +1039,7 @@ async def scrape(
                 for u in cat_urls[:5]:
                     console.print(f"    {u}")
                 if len(cat_urls) > 5:
-                    console.print(f"    ... and {len(cat_urls)-5} more")
+                    console.print(f"    ... and {len(cat_urls) - 5} more")
                 console.print()
             return
 
@@ -1056,10 +1079,7 @@ async def scrape(
 
             with OUTPUT_FILE.open("a", encoding="utf-8") as out_f:
                 for url, category in urls:
-                    progress.update(
-                        task, advance=1,
-                        description=f"[cyan]{url.split('/')[-1][:45]}"
-                    )
+                    progress.update(task, advance=1, description=f"[cyan]{url.split('/')[-1][:45]}")
                     if url in already:
                         continue
                     try:
@@ -1067,14 +1087,16 @@ async def scrape(
                         page = parse_page(html, url, category)
                         if len(page.body_text) < 80:
                             if verbose:
-                                console.print(f"  [yellow][skip — too short][/yellow] {url.split('/')[-1]}")
+                                console.print(
+                                    f"  [yellow][skip — too short][/yellow] {url.split('/')[-1]}"
+                                )
                             continue
-                        out_f.write(
-                            json.dumps(page.to_dict(), ensure_ascii=False) + "\n"
-                        )
+                        out_f.write(json.dumps(page.to_dict(), ensure_ascii=False) + "\n")
                         out_f.flush()
                         if verbose:
-                            crumb_str = " / ".join(page.breadcrumb) if page.breadcrumb else "no breadcrumb"
+                            crumb_str = (
+                                " / ".join(page.breadcrumb) if page.breadcrumb else "no breadcrumb"
+                            )
                             console.print(
                                 f"  [green][scraped][/green] {page.title[:50]}  "
                                 f"[dim][{category}] {crumb_str}[/dim]"
@@ -1096,48 +1118,57 @@ async def scrape(
         for url, err in errors[:10]:
             console.print(f"  {url}: {err}")
         if len(errors) > 10:
-            console.print(f"  ...and {len(errors)-10} more")
+            console.print(f"  ...and {len(errors) - 10} more")
 
 
 # ── CLI ───────────────────────────────────────────────────────────────────────
 
+
 def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Elden Ring wiki scraper — breadcrumb-recursive"
-    )
+    parser = argparse.ArgumentParser(description="Elden Ring wiki scraper — breadcrumb-recursive")
     parser.add_argument(
-        "--dry-run", action="store_true",
+        "--dry-run",
+        action="store_true",
         help="Discover URLs only, print summary, do not scrape",
     )
     parser.add_argument(
-        "--limit", type=int, default=None,
+        "--limit",
+        type=int,
+        default=None,
         help="Scrape at most N pages (useful for testing)",
     )
     parser.add_argument(
-        "--entry", type=str, default=None,
+        "--entry",
+        type=str,
+        default=None,
         help="Restrict crawl to one entry point, e.g. /World+Information",
     )
     parser.add_argument(
-        "--verbose", action="store_true",
+        "--verbose",
+        action="store_true",
         help="Print each page as it is fetched and scraped",
     )
     parser.add_argument(
-        "--discover-only", action="store_true",
+        "--discover-only",
+        action="store_true",
         help="Run discovery, save the URL list to discovered_urls.jsonl, then stop",
     )
     parser.add_argument(
-        "--scrape-only", action="store_true",
+        "--scrape-only",
+        action="store_true",
         help="Skip discovery; load discovered_urls.jsonl and scrape from cache",
     )
     args = parser.parse_args()
-    asyncio.run(scrape(
-        limit=args.limit,
-        dry_run=args.dry_run,
-        entry=args.entry,
-        verbose=args.verbose,
-        discover_only=args.discover_only,
-        scrape_only=args.scrape_only,
-    ))
+    asyncio.run(
+        scrape(
+            limit=args.limit,
+            dry_run=args.dry_run,
+            entry=args.entry,
+            verbose=args.verbose,
+            discover_only=args.discover_only,
+            scrape_only=args.scrape_only,
+        )
+    )
 
 
 if __name__ == "__main__":

@@ -18,8 +18,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from api.config import get_settings
-from api.logging_config import configure_logging, get_logger
 from api.errors import register_exception_handlers
+from api.logging_config import configure_logging, get_logger
 from api.routers import chat as chat_router
 from api.routers import health as health_router
 
@@ -34,8 +34,8 @@ async def lifespan(app: FastAPI):
     log.info("starting API (env=%s) — building pipeline & generator…", settings.environment)
 
     # Imported here so app import stays cheap and testable.
-    from core.pipeline import Pipeline
     from core.generate import Generator
+    from core.pipeline import Pipeline
 
     app.state.pipeline = Pipeline()
     app.state.generator = Generator()
@@ -43,6 +43,7 @@ async def lifespan(app: FastAPI):
     # Build the DB engine if a database is configured (persistence is optional
     # in pure-retrieval/dev runs).
     from api.db.session import build_engine, dispose_engine
+
     if settings.database_url:
         build_engine()
         log.info("database engine ready")
@@ -63,6 +64,7 @@ async def lifespan(app: FastAPI):
 def _safe_tiers():
     try:
         from core.llm import configured_tiers
+
         return configured_tiers()
     except Exception:
         return []
@@ -85,6 +87,7 @@ def create_app() -> FastAPI:
     app.include_router(health_router.router, tags=["health"])
     app.include_router(chat_router.router, tags=["chat"])
     from api.routers import conversations as conversations_router
+
     app.include_router(conversations_router.router)
     return app
 
