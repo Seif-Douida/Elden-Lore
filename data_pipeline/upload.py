@@ -70,6 +70,44 @@ QDRANT_TIMEOUT = int(os.getenv("QDRANT_TIMEOUT", "120"))
 UPSERT_RETRIES = int(os.getenv("UPSERT_RETRIES", "5"))
 
 
+# Payload indexes as (field, schema-type name). Kept at module level so the
+# integration tests build their throwaway collection with the exact production
+# schema (see ensure_payload_indexes).
+PAYLOAD_INDEXES: list[tuple[str, str]] = [
+    ("category",    "KEYWORD"),
+    ("chunk_type",  "KEYWORD"),
+    ("doc_type",    "KEYWORD"),
+    ("entities",    "KEYWORD"),
+    ("breadcrumb",  "KEYWORD"),
+    ("title",       "KEYWORD"),
+    # ── facets (structured-stats overhaul) ──
+    ("subject",     "KEYWORD"),
+    ("weapon_type", "KEYWORD"),
+    ("dlc",         "BOOL"),
+    ("scaling_str", "KEYWORD"),
+    ("scaling_dex", "KEYWORD"),
+    ("scaling_int", "KEYWORD"),
+    ("scaling_fai", "KEYWORD"),
+    ("scaling_arc", "KEYWORD"),
+    ("weak_to",     "KEYWORD"),
+    ("weight",      "FLOAT"),
+    ("fp_cost",     "INTEGER"),
+]
+
+
+def ensure_payload_indexes(client, collection_name: str) -> int:
+    """Create every payload index (idempotent: existing ones are skipped)."""
+    from qdrant_client.models import PayloadSchemaType
+    for field, schema in PAYLOAD_INDEXES:
+        try:
+            client.create_payload_index(
+                collection_name, field_name=field, field_schema=PayloadSchemaType[schema]
+            )
+        except Exception:
+            pass  # index already exists
+    return len(PAYLOAD_INDEXES)
+
+
 def _load_artifacts(embed_dir: Path):
     vectors_file  = embed_dir / "vectors.npy"
     ids_file      = embed_dir / "ids.npy"
@@ -127,7 +165,7 @@ def run(recreate: bool = False, embeddings_dir: Optional[str] = None) -> None:
 
     from qdrant_client import QdrantClient
     from qdrant_client.models import (
-        Distance, VectorParams, PointStruct, PayloadSchemaType, OptimizersConfigDiff,
+        Distance, VectorParams, PointStruct, OptimizersConfigDiff,
     )
 
     client = QdrantClient(
@@ -153,32 +191,8 @@ def run(recreate: bool = False, embeddings_dir: Optional[str] = None) -> None:
     # Ensure payload indexes (idempotent). Runs whether or not the collection is
     # new, so the structured-stats facet fields get indexed on an EXISTING
     # collection during a delta re-scrape too.
-    indexes = [
-        ("category",    PayloadSchemaType.KEYWORD),
-        ("chunk_type",  PayloadSchemaType.KEYWORD),
-        ("doc_type",    PayloadSchemaType.KEYWORD),
-        ("entities",    PayloadSchemaType.KEYWORD),
-        ("breadcrumb",  PayloadSchemaType.KEYWORD),
-        ("title",       PayloadSchemaType.KEYWORD),
-        # ── facets (structured-stats overhaul) ──
-        ("subject",     PayloadSchemaType.KEYWORD),
-        ("weapon_type", PayloadSchemaType.KEYWORD),
-        ("dlc",         PayloadSchemaType.BOOL),
-        ("scaling_str", PayloadSchemaType.KEYWORD),
-        ("scaling_dex", PayloadSchemaType.KEYWORD),
-        ("scaling_int", PayloadSchemaType.KEYWORD),
-        ("scaling_fai", PayloadSchemaType.KEYWORD),
-        ("scaling_arc", PayloadSchemaType.KEYWORD),
-        ("weak_to",     PayloadSchemaType.KEYWORD),
-        ("weight",      PayloadSchemaType.FLOAT),
-        ("fp_cost",     PayloadSchemaType.INTEGER),
-    ]
-    for field, schema in indexes:
-        try:
-            client.create_payload_index(COLLECTION_NAME, field_name=field, field_schema=schema)
-        except Exception:
-            pass  # index already exists
-    console.print(f"[dim]Payload indexes ensured ({len(indexes)}).[/dim]")
+    n_indexes = ensure_payload_indexes(client, COLLECTION_NAME)
+    console.print(f"[dim]Payload indexes ensured ({n_indexes}).[/dim]")
 
     # Upsert in batches (pure I/O)
     with Progress(

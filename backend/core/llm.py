@@ -43,6 +43,7 @@ Env (.env):
 
 from __future__ import annotations
 
+import functools
 import logging
 import os
 
@@ -118,9 +119,27 @@ ROUTER_TIER_ORDER = _parse_order(os.getenv("ROUTER_TIER_ORDER"), _DEFAULT_ROUTER
 # deterministic — it would fail on every provider — so we let it raise instead of
 # wasting time hopping tiers.
 
+
+class ProviderRateLimitError(Exception):
+    """A provider answered 429 / quota exhausted. Retryable on the NEXT tier.
+
+    langchain-google-genai (4.x) re-raises EVERY Gemini 4xx — 429 included — as
+    ChatGoogleGenerativeAIError, so by class alone a quota-exhausted Gemma looks
+    exactly like a 400. LangChain's fallbacks match exceptions by class
+    (`except exceptions_to_handle`), so the Gemini tier re-raises 429s as this
+    dedicated class (see _gemini_chat_class) and only this class is retryable.
+    """
+
+
+def _is_rate_limit(exc: BaseException) -> bool:
+    """True if the wrapped provider error (the __cause__) carries HTTP 429."""
+    cause = exc.__cause__ or exc.__context__
+    return getattr(cause, "code", None) == 429
+
+
 def _retryable_exceptions() -> tuple[type[BaseException], ...]:
     excs: list[type[BaseException]] = [
-        ConnectionError, TimeoutError,
+        ConnectionError, TimeoutError, ProviderRateLimitError,
     ]
     # requests library (used by the NIM/langchain-nvidia-ai-endpoints client)
     try:
@@ -150,13 +169,12 @@ def _retryable_exceptions() -> tuple[type[BaseException], ...]:
     except Exception:
         pass
     # New google-genai SDK (used by current langchain-google-genai). Its errors do
-    # NOT subclass google.api_core, so a Gemini 429/5xx would otherwise never fall
-    # back. APIError is the base of ClientError (incl. 429) + ServerError; treating
-    # it as retryable means any Gemini outage/quota gracefully drops to the next
-    # tier instead of a hard "Generation failed".
+    # NOT subclass google.api_core. Only ServerError (5xx) is retryable: its base,
+    # APIError, also covers ClientError (400/401/403...), which must NOT fall back.
+    # Gemini 429s arrive as ProviderRateLimitError (above), via _gemini_chat_class.
     try:
-        from google.genai.errors import APIError as GenAIAPIError
-        excs += [GenAIAPIError]
+        from google.genai.errors import ServerError as GenAIServerError
+        excs += [GenAIServerError]
     except Exception:
         pass
     return tuple(excs)
@@ -190,11 +208,55 @@ def _gemini_safety():
     }
 
 
+@functools.lru_cache(maxsize=1)
+def _gemini_chat_class():
+    """ChatGoogleGenerativeAI that re-raises 429s as ProviderRateLimitError, so a
+    quota-exhausted tier falls back while 400/auth errors still raise. Built lazily
+    (and once) to keep `import core.llm` cheap."""
+    from langchain_google_genai import ChatGoogleGenerativeAI
+    from langchain_google_genai.chat_models import ChatGoogleGenerativeAIError
+
+    class FallbackAwareGemini(ChatGoogleGenerativeAI):
+        def _generate(self, *args, **kwargs):
+            try:
+                return super()._generate(*args, **kwargs)
+            except ChatGoogleGenerativeAIError as e:
+                if _is_rate_limit(e):
+                    raise ProviderRateLimitError(str(e)) from e
+                raise
+
+        def _stream(self, *args, **kwargs):
+            try:
+                yield from super()._stream(*args, **kwargs)
+            except ChatGoogleGenerativeAIError as e:
+                if _is_rate_limit(e):
+                    raise ProviderRateLimitError(str(e)) from e
+                raise
+
+        async def _agenerate(self, *args, **kwargs):
+            try:
+                return await super()._agenerate(*args, **kwargs)
+            except ChatGoogleGenerativeAIError as e:
+                if _is_rate_limit(e):
+                    raise ProviderRateLimitError(str(e)) from e
+                raise
+
+        async def _astream(self, *args, **kwargs):
+            try:
+                async for chunk in super()._astream(*args, **kwargs):
+                    yield chunk
+            except ChatGoogleGenerativeAIError as e:
+                if _is_rate_limit(e):
+                    raise ProviderRateLimitError(str(e)) from e
+                raise
+
+    return FallbackAwareGemini
+
+
 def _build_gemini(temperature: float, model: str | None = None):
     if not GOOGLE_API_KEY:
         return None
-    from langchain_google_genai import ChatGoogleGenerativeAI
-    return ChatGoogleGenerativeAI(
+    return _gemini_chat_class()(
         model=model or GEMINI_MODEL,
         google_api_key=GOOGLE_API_KEY,
         temperature=temperature,

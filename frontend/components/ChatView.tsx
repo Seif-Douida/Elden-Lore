@@ -29,7 +29,9 @@ export function ChatView({
   onOpenSidebar: () => void;
 }) {
   const qc = useQueryClient();
-  const [tone, setTone] = useState<Tone>("scholar");
+  // The user's toggle wins; until they touch it, follow the conversation's
+  // stored tone (derived, not copied into state by an effect).
+  const [toneOverride, setTone] = useState<Tone | null>(null);
   const [pendingQuestion, setPendingQuestion] = useState<string | null>(null);
   const stream = useChatStream();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -40,10 +42,7 @@ export function ChatView({
     queryFn: () => api.getConversation(conversationId),
   });
 
-  // Keep the local tone in sync with the conversation's stored tone.
-  useEffect(() => {
-    if (conv?.tone) setTone(conv.tone);
-  }, [conv?.tone]);
+  const tone: Tone = toneOverride ?? conv?.tone ?? "scholar";
 
   // Auto-scroll to the bottom as content grows.
   useEffect(() => {
@@ -61,6 +60,13 @@ export function ChatView({
         qc.invalidateQueries({ queryKey: ["conversations"] });
         setPendingQuestion(null);
         stream.reset();
+      },
+      // On failure keep the error on screen (no reset); the refetch shows the
+      // question the server already saved, so the user can see what failed.
+      onError: () => {
+        qc.invalidateQueries({ queryKey: ["conversation", conversationId] });
+        qc.invalidateQueries({ queryKey: ["conversations"] });
+        setPendingQuestion(null);
       },
     });
   };

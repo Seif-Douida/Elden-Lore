@@ -29,7 +29,9 @@ from core.retriever import Retriever, RetrievedChunk
 
 # Facet whitelist — the LLM sometimes emits junk keys ('enumerate_group' inside
 # facets) or malformed ones; only these reach the retriever as hard filters.
-_FACET_KEYS = {"dlc", "weapon_type", "weak_to", "strong_vs",
+# Every key here must exist as a payload field (data_pipeline/chunker.py
+# compute_facets), or the hard filter can only ever match nothing.
+_FACET_KEYS = {"dlc", "weapon_type", "weak_to",
                "weight_min", "weight_max", "fp_cost_min", "fp_cost_max"}
 _SCALING_KEY = re.compile(r"^scaling_(str|dex|int|fai|arc)_(min|max)$")
 _SORT_VALUES = {"weight_desc", "weight_asc", "fp_cost_desc", "fp_cost_asc"}
@@ -104,9 +106,11 @@ class PipelineResult:
 
 
 class Pipeline:
-    def __init__(self) -> None:
-        self._router = Router()
-        self._retriever = Retriever()
+    def __init__(self, router: Optional[Router] = None,
+                 retriever: Optional[Retriever] = None) -> None:
+        # Optional injection points for tests; defaults are the production wiring.
+        self._router = router if router is not None else Router()
+        self._retriever = retriever if retriever is not None else Retriever()
 
     def run(self, question: str, history: Optional[str] = None,
             k: int = DEFAULT_TOP_K) -> PipelineResult:
