@@ -21,37 +21,49 @@ import asyncio
 import hashlib
 from pathlib import Path
 from urllib.parse import urlparse
-from bs4 import BeautifulSoup
-import httpx
 
-BASE_URL  = "https://eldenring.wiki.fextralife.com"
+import httpx
+from bs4 import BeautifulSoup
+
+BASE_URL = "https://eldenring.wiki.fextralife.com"
 CACHE_DIR = Path("data_pipeline/data/cache")
 
 USER_AGENT = (
-    "EldenRingRAGBot/1.0 (portfolio project; educational use; "
-    "respectful scraping at ~1 req/sec)"
+    "EldenRingRAGBot/1.0 (portfolio project; educational use; respectful scraping at ~1 req/sec)"
 )
 
 SKIP_URL_FRAGMENTS = ("action=", "/Shop", "/forums", "/news", "/blog", "?", "#")
 
-SKIP_PATHS = frozenset({
-    "/Interactive+Map", "/Maps", "/Elden+Ring+Wiki", "/Patch+Notes",
-    "/Controls", "/Multiplayer+Coop+and+Online", "/PvP", "/Builds",
-})
+SKIP_PATHS = frozenset(
+    {
+        "/Interactive+Map",
+        "/Maps",
+        "/Elden+Ring+Wiki",
+        "/Patch+Notes",
+        "/Controls",
+        "/Multiplayer+Coop+and+Online",
+        "/PvP",
+        "/Builds",
+    }
+)
 
 
 # ── Minimal cache ─────────────────────────────────────────────────────────────
 
+
 def _cache_path(url: str) -> Path:
     return CACHE_DIR / f"{hashlib.md5(url.encode()).hexdigest()}.html"
+
 
 def _read_cache(url: str):
     p = _cache_path(url)
     return p.read_text(encoding="utf-8", errors="replace") if p.exists() else None
 
+
 def _write_cache(url: str, html: str):
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     _cache_path(url).write_text(html, encoding="utf-8")
+
 
 async def fetch(client, url):
     cached = _read_cache(url)
@@ -67,6 +79,7 @@ async def fetch(client, url):
 
 
 # ── Copies of the two suspect functions ──────────────────────────────────────
+
 
 def extract_breadcrumb(soup: BeautifulSoup) -> list[str]:
     container = soup.find(id="breadcrumbs-container")
@@ -151,10 +164,11 @@ def breadcrumb_extends(parent: list[str], child: list[str]) -> bool:
         return True
     if len(child) != len(parent) + 1:
         return False
-    return child[:len(parent)] == parent
+    return child[: len(parent)] == parent
 
 
 # ── Debug routine ─────────────────────────────────────────────────────────────
+
 
 async def debug():
     client = httpx.AsyncClient(
@@ -185,24 +199,30 @@ async def debug():
                 print("  !! No element found with id='breadcrumbs-container'")
                 # Search for any element containing breadcrumb-like text
                 print("\n  Searching for alternative breadcrumb elements...")
-                for candidate_id in ("breadcrumb", "breadcrumbs", "crumbs",
-                                     "page-breadcrumb", "wiki-breadcrumb"):
+                for candidate_id in (
+                    "breadcrumb",
+                    "breadcrumbs",
+                    "crumbs",
+                    "page-breadcrumb",
+                    "wiki-breadcrumb",
+                ):
                     el = soup.find(id=candidate_id)
                     if el:
                         print(f"  Found id='{candidate_id}': {str(el)[:300]}")
-                for candidate_class in ("breadcrumb", "breadcrumbs",
-                                        "wiki-breadcrumb", "crumbs"):
+                for candidate_class in ("breadcrumb", "breadcrumbs", "wiki-breadcrumb", "crumbs"):
                     els = soup.find_all(class_=candidate_class)
                     if els:
-                        print(f"  Found class='{candidate_class}' "
-                              f"({len(els)} elements): {str(els[0])[:300]}")
+                        print(
+                            f"  Found class='{candidate_class}' "
+                            f"({len(els)} elements): {str(els[0])[:300]}"
+                        )
                 # Also dump all IDs present in the page for inspection
                 all_ids = [el.get("id") for el in soup.find_all(id=True)]
                 print(f"\n  All IDs in page ({len(all_ids)} total):")
                 for pid in all_ids[:40]:
                     print(f"    #{pid}")
                 if len(all_ids) > 40:
-                    print(f"    ... and {len(all_ids)-40} more")
+                    print(f"    ... and {len(all_ids) - 40} more")
 
             # ── 2. extract_breadcrumb() result ────────────────────────────
             print("\n[2] extract_breadcrumb() result:")
@@ -211,8 +231,7 @@ async def debug():
 
             # ── 3. Content block presence ─────────────────────────────────
             print("\n[3] Content block selector check:")
-            for sel in ("div#wiki-content-block", "div.wiki-content",
-                        "article", "main"):
+            for sel in ("div#wiki-content-block", "div.wiki-content", "article", "main"):
                 el = soup.select_one(sel)
                 print(f"  {sel!r:40s} → {'FOUND' if el else 'not found'}")
 
@@ -224,17 +243,17 @@ async def debug():
                 print(f"    {lnk}")
             if not links:
                 # Diagnose: how many raw <a> tags in the content block?
-                content = soup.select_one(
-                    "div#wiki-content-block, div.wiki-content, article"
-                )
+                content = soup.select_one("div#wiki-content-block, div.wiki-content, article")
                 if content:
                     all_a = content.find_all("a", href=True)
                     print(f"  Raw <a> tags in content block: {len(all_a)}")
                     print("  First 10 raw hrefs:")
                     for a in all_a[:10]:
-                        print(f"    href={a['href']!r}  "
-                              f"→ abs={to_absolute(a['href'])!r}  "
-                              f"is_wiki={is_wiki_page(to_absolute(a['href']) or '')}")
+                        print(
+                            f"    href={a['href']!r}  "
+                            f"→ abs={to_absolute(a['href'])!r}  "
+                            f"is_wiki={is_wiki_page(to_absolute(a['href']) or '')}"
+                        )
                 else:
                     all_a = soup.find_all("a", href=True)
                     print(f"  No content block found. Raw <a> tags in full soup: {len(all_a)}")
@@ -255,13 +274,15 @@ async def debug():
                     result = breadcrumb_extends(crumb, child_crumb)
                     print(f"  breadcrumb_extends: {result}")
                     if not result:
-                        print(f"  WHY: parent len={len(crumb)}, "
-                              f"child len={len(child_crumb)}, "
-                              f"need child len={len(crumb)+1}")
+                        print(
+                            f"  WHY: parent len={len(crumb)}, "
+                            f"child len={len(child_crumb)}, "
+                            f"need child len={len(crumb) + 1}"
+                        )
                         if child_crumb:
-                            print(f"  child[:len(parent)] = {child_crumb[:len(crumb)]!r}")
+                            print(f"  child[:len(parent)] = {child_crumb[: len(crumb)]!r}")
                             print(f"  parent              = {crumb!r}")
-                            print(f"  match: {child_crumb[:len(crumb)] == crumb}")
+                            print(f"  match: {child_crumb[: len(crumb)] == crumb}")
                 except Exception as e:
                     print(f"  Error fetching child: {e}")
 

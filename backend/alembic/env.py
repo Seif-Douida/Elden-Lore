@@ -8,7 +8,11 @@ Alembic migration environment, wired to our async engine + models so
 from __future__ import annotations
 
 import asyncio
+
+# Make `api` importable (run alembic from backend/).
+import sys
 from logging.config import fileConfig
+from pathlib import Path
 
 from sqlalchemy import pool
 from sqlalchemy.engine import Connection
@@ -16,9 +20,6 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from alembic import context
 
-# Make `api` importable (run alembic from backend/).
-import sys
-from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from api.config import get_settings

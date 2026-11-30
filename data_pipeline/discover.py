@@ -33,19 +33,24 @@ import argparse
 import asyncio
 import json
 from collections import defaultdict
-from typing import Optional
 
 import httpx
 from bs4 import BeautifulSoup
 
 from common import (
-    BASE_URL, MAX_DEPTH, ENTRY_POINTS,
-    DISCOVERED_FILE, NO_BREADCRUMB_FILE,
-    console, build_client, fetch,
-    to_absolute, is_wiki_page,
-    extract_breadcrumb, infer_category,
+    BASE_URL,
+    DISCOVERED_FILE,
+    ENTRY_POINTS,
+    MAX_DEPTH,
+    NO_BREADCRUMB_FILE,
+    build_client,
+    console,
+    extract_breadcrumb,
+    fetch,
+    infer_category,
+    is_wiki_page,
+    to_absolute,
 )
-
 
 # ── Link extraction (discovery-time) ──────────────────────────────────────────
 
@@ -109,6 +114,7 @@ def extract_links_for_discovery(soup: BeautifulSoup) -> list[str]:
 
 # ── No-breadcrumb logging ─────────────────────────────────────────────────────
 
+
 def _note_no_breadcrumb(url: str, no_crumb: set[str]) -> None:
     """Track a URL that has no breadcrumb (in memory; written once at the end)."""
     no_crumb.add(url)
@@ -116,20 +122,21 @@ def _note_no_breadcrumb(url: str, no_crumb: set[str]) -> None:
 
 # ── Recursive crawler ─────────────────────────────────────────────────────────
 
+
 async def crawl(
-    client:        httpx.AsyncClient,
-    sem:           asyncio.Semaphore,
-    last_t:        list[float],
-    url:           str,
-    parent_crumb:  list[str],
+    client: httpx.AsyncClient,
+    sem: asyncio.Semaphore,
+    last_t: list[float],
+    url: str,
+    parent_crumb: list[str],
     base_category: str,
-    discovered:    dict[str, str],
-    visited:       set[str],         # per-RUN cycle guard (separate from the output)
-    no_crumb:      set[str],
-    progress:      dict,             # {"next_milestone": int} — periodic log state
-    limit_target:  Optional[int] = None,  # absolute size of `discovered` to stop at
-    verbose:       bool = False,
-    depth:         int = 0,
+    discovered: dict[str, str],
+    visited: set[str],  # per-RUN cycle guard (separate from the output)
+    no_crumb: set[str],
+    progress: dict,  # {"next_milestone": int} — periodic log state
+    limit_target: int | None = None,  # absolute size of `discovered` to stop at
+    verbose: bool = False,
+    depth: int = 0,
 ) -> None:
     """One-level breadcrumb DFS. See module docstring for the rule.
 
@@ -176,7 +183,7 @@ async def crawl(
         # One-level descent rule
         if len(current_crumb) != len(parent_crumb) + 1:
             return
-        if current_crumb[:len(parent_crumb)] != parent_crumb:
+        if current_crumb[: len(parent_crumb)] != parent_crumb:
             return
 
         category = infer_category(current_crumb, base_category)
@@ -207,16 +214,24 @@ async def crawl(
     for child_url in extract_links_for_discovery(BeautifulSoup(html, "lxml")):
         if child_url not in visited:
             await crawl(
-                client=client, sem=sem, last_t=last_t,
-                url=child_url, parent_crumb=crumb_for_children,
-                base_category=base_category, discovered=discovered,
-                visited=visited, no_crumb=no_crumb, progress=progress,
-                limit_target=limit_target, verbose=verbose,
+                client=client,
+                sem=sem,
+                last_t=last_t,
+                url=child_url,
+                parent_crumb=crumb_for_children,
+                base_category=base_category,
+                discovered=discovered,
+                visited=visited,
+                no_crumb=no_crumb,
+                progress=progress,
+                limit_target=limit_target,
+                verbose=verbose,
                 depth=depth + 1,
             )
 
 
 # ── Persistence helpers (Option A: append + dedupe) ──────────────────────────
+
 
 def _load_existing_manifest() -> dict[str, str]:
     """Load any existing discovered_urls.jsonl so re-runs merge instead of overwrite."""
@@ -248,9 +263,10 @@ def _load_existing_no_crumb() -> set[str]:
 
 # ── Orchestrator ──────────────────────────────────────────────────────────────
 
+
 async def discover(
-    entry:   Optional[str] = None,
-    limit:   Optional[int] = None,
+    entry: str | None = None,
+    limit: int | None = None,
     verbose: bool = False,
     dry_run: bool = False,
 ) -> dict[str, str]:
@@ -278,7 +294,7 @@ async def discover(
             console.print(f"Valid options: {[p for p, _ in ENTRY_POINTS]}")
             return {}
 
-    sem    = asyncio.Semaphore(1)
+    sem = asyncio.Semaphore(1)
     last_t = [0.0]
     # Start the milestone counter above whatever we already had loaded
     progress = {"next_milestone": ((len(discovered) // 100) + 1) * 100}
@@ -292,29 +308,33 @@ async def discover(
         for path, base_category in entries:
             entry_url = BASE_URL + path
             console.print(
-                f"\n[bold cyan]Entry point:[/bold cyan] {path} "
-                f"(base category: {base_category})"
+                f"\n[bold cyan]Entry point:[/bold cyan] {path} (base category: {base_category})"
             )
             before = len(discovered)
             await crawl(
-                client=client, sem=sem, last_t=last_t,
-                url=entry_url, parent_crumb=[],
-                base_category=base_category, discovered=discovered,
-                visited=visited, no_crumb=no_crumb, progress=progress,
-                limit_target=limit_target, verbose=verbose, depth=0,
+                client=client,
+                sem=sem,
+                last_t=last_t,
+                url=entry_url,
+                parent_crumb=[],
+                base_category=base_category,
+                discovered=discovered,
+                visited=visited,
+                no_crumb=no_crumb,
+                progress=progress,
+                limit_target=limit_target,
+                verbose=verbose,
+                depth=0,
             )
             console.print(f"  → {len(discovered) - before} new pages under {path}")
             if limit_target is not None and len(discovered) >= limit_target:
                 break
 
     # Summary
-    console.print(
-        f"\n[bold green]Discovery complete:[/bold green] {len(discovered)} URLs"
-    )
+    console.print(f"\n[bold green]Discovery complete:[/bold green] {len(discovered)} URLs")
     if no_crumb:
         console.print(
-            f"[yellow]{len(no_crumb)} pages had no breadcrumb[/yellow] "
-            f"→ {NO_BREADCRUMB_FILE}"
+            f"[yellow]{len(no_crumb)} pages had no breadcrumb[/yellow] → {NO_BREADCRUMB_FILE}"
         )
     by_cat: dict[str, int] = defaultdict(int)
     for cat in discovered.values():
@@ -331,39 +351,55 @@ async def discover(
     with DISCOVERED_FILE.open("w", encoding="utf-8") as f:
         for url, category in discovered.items():
             f.write(json.dumps({"url": url, "category": category}, ensure_ascii=False) + "\n")
-    console.print(f"\n[bold green]Saved → {DISCOVERED_FILE}[/bold green] "
-                  f"({len(discovered)} URLs total)")
+    console.print(
+        f"\n[bold green]Saved → {DISCOVERED_FILE}[/bold green] ({len(discovered)} URLs total)"
+    )
 
     # Rewrite the merged no-breadcrumb list (prior + new, deduped)
     if no_crumb:
         with NO_BREADCRUMB_FILE.open("w", encoding="utf-8") as f:
             for u in sorted(no_crumb):
                 f.write(u + "\n")
-        console.print(f"[dim]No-breadcrumb list → {NO_BREADCRUMB_FILE} "
-                      f"({len(no_crumb)} URLs)[/dim]")
+        console.print(
+            f"[dim]No-breadcrumb list → {NO_BREADCRUMB_FILE} ({len(no_crumb)} URLs)[/dim]"
+        )
 
     return discovered
 
 
 # ── CLI ───────────────────────────────────────────────────────────────────────
 
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Elden Ring wiki — discovery phase (breadcrumb DFS)"
     )
-    parser.add_argument("--entry", type=str, default=None,
-                        help="Restrict to one entry point, e.g. /World+Information")
-    parser.add_argument("--limit", type=int, default=None,
-                        help="Stop after discovering N pages (testing)")
-    parser.add_argument("--verbose", action="store_true",
-                        help="Print each page as it is discovered")
-    parser.add_argument("--dry-run", action="store_true",
-                        help="Discover and summarise, but do not write the manifest")
+    parser.add_argument(
+        "--entry",
+        type=str,
+        default=None,
+        help="Restrict to one entry point, e.g. /World+Information",
+    )
+    parser.add_argument(
+        "--limit", type=int, default=None, help="Stop after discovering N pages (testing)"
+    )
+    parser.add_argument(
+        "--verbose", action="store_true", help="Print each page as it is discovered"
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Discover and summarise, but do not write the manifest",
+    )
     args = parser.parse_args()
-    asyncio.run(discover(
-        entry=args.entry, limit=args.limit,
-        verbose=args.verbose, dry_run=args.dry_run,
-    ))
+    asyncio.run(
+        discover(
+            entry=args.entry,
+            limit=args.limit,
+            verbose=args.verbose,
+            dry_run=args.dry_run,
+        )
+    )
 
 
 if __name__ == "__main__":

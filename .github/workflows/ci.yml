@@ -37,10 +37,10 @@ jobs:
           python-version-file: .python-version
       - run: pip install "uv==${UV_VERSION}"
       - run: uv sync --frozen $UV_SKIP_GPU
-      - name: Ruff (test code; the rest of the tree follows in a mechanical PR)
+      - name: Ruff (lint + format, all Python code)
         run: |
-          uv run ruff check tests
-          uv run ruff format --check tests
+          uv run ruff check backend data_pipeline tests
+          uv run ruff format --check backend data_pipeline tests
       - run: uv run pytest
 
   integration:

@@ -25,8 +25,11 @@ _RESERVED = set(vars(logging.makeLogRecord({})).keys()) | {"message", "asctime",
 
 # Python level name → Cloud Logging severity.
 _SEVERITY = {
-    "DEBUG": "DEBUG", "INFO": "INFO", "WARNING": "WARNING",
-    "ERROR": "ERROR", "CRITICAL": "CRITICAL",
+    "DEBUG": "DEBUG",
+    "INFO": "INFO",
+    "WARNING": "WARNING",
+    "ERROR": "ERROR",
+    "CRITICAL": "CRITICAL",
 }
 
 
@@ -34,9 +37,7 @@ class JsonFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         payload: dict = {
             "severity": _SEVERITY.get(record.levelname, "DEFAULT"),
-            "time": _dt.datetime.fromtimestamp(
-                record.created, _dt.timezone.utc
-            ).isoformat(),
+            "time": _dt.datetime.fromtimestamp(record.created, _dt.UTC).isoformat(),
             "logger": record.name,
             "message": record.getMessage(),
         }

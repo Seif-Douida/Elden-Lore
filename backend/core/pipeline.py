@@ -22,22 +22,28 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Optional
 
-from core.router import Router, ResolvedDecision
-from core.retriever import Retriever, RetrievedChunk
+from core.retriever import RetrievedChunk, Retriever
+from core.router import ResolvedDecision, Router
 
 # Facet whitelist — the LLM sometimes emits junk keys ('enumerate_group' inside
 # facets) or malformed ones; only these reach the retriever as hard filters.
 # Every key here must exist as a payload field (data_pipeline/chunker.py
 # compute_facets), or the hard filter can only ever match nothing.
-_FACET_KEYS = {"dlc", "weapon_type", "weak_to",
-               "weight_min", "weight_max", "fp_cost_min", "fp_cost_max"}
+_FACET_KEYS = {
+    "dlc",
+    "weapon_type",
+    "weak_to",
+    "weight_min",
+    "weight_max",
+    "fp_cost_min",
+    "fp_cost_max",
+}
 _SCALING_KEY = re.compile(r"^scaling_(str|dex|int|fai|arc)_(min|max)$")
 _SORT_VALUES = {"weight_desc", "weight_asc", "fp_cost_desc", "fp_cost_asc"}
 
 
-def _clean_facets(facets) -> Optional[dict]:
+def _clean_facets(facets) -> dict | None:
     """Keep only well-formed facet keys the retriever understands. Returns None when
     nothing valid remains (so a hallucinated facet can't empty the retrieval)."""
     if not isinstance(facets, dict):
@@ -58,23 +64,28 @@ def _clean_facets(facets) -> Optional[dict]:
 # reliable regardless of the LLM.
 _SUPERLATIVE_RE = re.compile(r"\b(heaviest|lightest|cheapest)\b", re.I)
 _SUPERLATIVE_CAT = [
-    (re.compile(r"\bsorcer", re.I),      "Sorceries"),
+    (re.compile(r"\bsorcer", re.I), "Sorceries"),
     (re.compile(r"\bincantation", re.I), "Incantations"),
     (re.compile(r"\barmou?r|\bhelm|\bgauntlet|\bgreaves|\bchest\b|\bleg armou?r", re.I), "Armor"),
-    (re.compile(r"\bweapon|\bsword|\bkatana|\bgreatsword|\baxe|\bspear|\bhalberd|"
-                r"\bdagger|\bhammer|\bbow|\bstaff|\bseal|\bfist|\bwhip|\breaper|"
-                r"\bflail|\btwinblade", re.I), "Weapons"),
+    (
+        re.compile(
+            r"\bweapon|\bsword|\bkatana|\bgreatsword|\baxe|\bspear|\bhalberd|"
+            r"\bdagger|\bhammer|\bbow|\bstaff|\bseal|\bfist|\bwhip|\breaper|"
+            r"\bflail|\btwinblade",
+            re.I,
+        ),
+        "Weapons",
+    ),
 ]
 
 
-def _detect_superlative(question: str) -> tuple[Optional[str], Optional[str]]:
+def _detect_superlative(question: str) -> tuple[str | None, str | None]:
     """('weight_desc', 'Armor') for 'heaviest armor', etc. → (sort, group)."""
     m = _SUPERLATIVE_RE.search(question or "")
     if not m:
         return None, None
     word = m.group(1).lower()
-    sort = {"heaviest": "weight_desc", "lightest": "weight_asc",
-            "cheapest": "fp_cost_asc"}[word]
+    sort = {"heaviest": "weight_desc", "lightest": "weight_asc", "cheapest": "fp_cost_asc"}[word]
     group = next((g for pat, g in _SUPERLATIVE_CAT if pat.search(question)), None)
     return sort, group
 
@@ -89,31 +100,31 @@ BROAD_TOP_K = 14
 BROAD_INTENTS = {"summary", "quest"}
 
 
-def _k_for(intent: Optional[str], k: int) -> int:
+def _k_for(intent: str | None, k: int) -> int:
     return max(k, BROAD_TOP_K) if intent in BROAD_INTENTS else k
 
 
 @dataclass
 class PipelineResult:
-    question:       str
-    decision:       ResolvedDecision
-    chunks:         list[RetrievedChunk]
-    retrieved:      bool                       # did we hit the retriever at all?
-    entity_fallback: bool = False              # did the entity filter fall back?
-    notes:          list[str] = field(default_factory=list)
-    timings:        dict = field(default_factory=dict)   # {router_ms, retrieval_ms}
-    roster:         list[str] = field(default_factory=list)  # enumeration titles (A)
+    question: str
+    decision: ResolvedDecision
+    chunks: list[RetrievedChunk]
+    retrieved: bool  # did we hit the retriever at all?
+    entity_fallback: bool = False  # did the entity filter fall back?
+    notes: list[str] = field(default_factory=list)
+    timings: dict = field(default_factory=dict)  # {router_ms, retrieval_ms}
+    roster: list[str] = field(default_factory=list)  # enumeration titles (A)
 
 
 class Pipeline:
-    def __init__(self, router: Optional[Router] = None,
-                 retriever: Optional[Retriever] = None) -> None:
+    def __init__(self, router: Router | None = None, retriever: Retriever | None = None) -> None:
         # Optional injection points for tests; defaults are the production wiring.
         self._router = router if router is not None else Router()
         self._retriever = retriever if retriever is not None else Retriever()
 
-    def run(self, question: str, history: Optional[str] = None,
-            k: int = DEFAULT_TOP_K) -> PipelineResult:
+    def run(
+        self, question: str, history: str | None = None, k: int = DEFAULT_TOP_K
+    ) -> PipelineResult:
         _t0 = time.perf_counter()
         decision = self._router.route(question, history)
         router_ms = int((time.perf_counter() - _t0) * 1000)
@@ -123,8 +134,9 @@ class Pipeline:
         # Greetings / chitchat — no retrieval.
         if not decision.needs_retrieval:
             notes.append("needs_retrieval=False → skipped retrieval")
-            return PipelineResult(question, decision, [], retrieved=False,
-                                  notes=notes, timings=timings)
+            return PipelineResult(
+                question, decision, [], retrieved=False, notes=notes, timings=timings
+            )
 
         # Broad intents (summary/quest/lore) get more chunks for completeness.
         k = _k_for(decision.intent, k)
@@ -135,7 +147,7 @@ class Pipeline:
             boost_section=has_intent,
             boost_breadcrumb=has_intent,
             boost_chunktype=has_intent,
-            diversity_penalty=True,            # always helpful, intent or not
+            diversity_penalty=True,  # always helpful, intent or not
         )
 
         # category_hint is a HARD Qdrant filter, and the router's category guess is
@@ -157,7 +169,9 @@ class Pipeline:
         # 'dialogue' is a reliable hard constraint (dialogue chunks are sparse and
         # distinctly wanted for "what does X say"); for body/item_desc the intent boost
         # already handles preference, so don't let a stray bias become a hard filter.
-        chunk_type_filter = decision.chunk_type_bias if decision.chunk_type_bias == "dialogue" else None
+        chunk_type_filter = (
+            decision.chunk_type_bias if decision.chunk_type_bias == "dialogue" else None
+        )
 
         # Relational facets: the LLM sometimes emits junk keys (e.g. put
         # 'enumerate_group' INSIDE facets) or a valid key with a garbage value
@@ -196,8 +210,10 @@ class Pipeline:
         # would drop the entity below → broad search → messy walkthrough chunks. When
         # enumerate_group just names the resolved entity, it's a lookup, not a roster.
         enum_group = decision.enumerate_group
-        if enum_group and decision.entity_focus and any(
-            enum_group.strip().lower() == e.strip().lower() for e in decision.entity_focus
+        if (
+            enum_group
+            and decision.entity_focus
+            and any(enum_group.strip().lower() == e.strip().lower() for e in decision.entity_focus)
         ):
             enum_group = None
             notes.append("enumerate_group == entity → treated as lookup, not enumeration")
@@ -214,8 +230,11 @@ class Pipeline:
         # that appears only as a "from <entity>" origin — let the query drive to Y.
         rq_low = (decision.retrieval_query or "").lower()
         if entities and "from " in rq_low:
-            kept = [e for e in entities if f"from {e.lower()}" not in rq_low
-                    and f"from the {e.lower()}" not in rq_low]
+            kept = [
+                e
+                for e in entities
+                if f"from {e.lower()}" not in rq_low and f"from the {e.lower()}" not in rq_low
+            ]
             if kept != entities:
                 notes.append(f"dropped origin entity from filter (was {entities}, now {kept})")
                 entities = kept
@@ -257,14 +276,19 @@ class Pipeline:
             # Superlative: "heaviest armor" → sort='weight_desc'. Rank by the facet.
             facet_name, direction = sort.rsplit("_", 1)
             ranked = self._retriever.top_by_facet(
-                facet_name, group=group,
+                facet_name,
+                group=group,
                 category=None if group else decision.category_hint,
-                facets=facet_filter, desc=(direction != "asc"),
+                facets=facet_filter,
+                desc=(direction != "asc"),
             )
             if not ranked and group:  # bad/absent group → rank across the category
                 ranked = self._retriever.top_by_facet(
-                    facet_name, group=None, category=decision.category_hint,
-                    facets=facet_filter, desc=(direction != "asc"),
+                    facet_name,
+                    group=None,
+                    category=decision.category_hint,
+                    facets=facet_filter,
+                    desc=(direction != "asc"),
                 )
                 if ranked:
                     notes.append(f"top_by_facet group={group} empty → category-wide")
@@ -281,7 +305,9 @@ class Pipeline:
             if not roster:  # category_hint may over-constrain — retry without it
                 roster = self._retriever.enumerate_titles(group, facets=facet_filter)
             if roster:
-                notes.append(f"enumerate group={group} facets={facet_filter} → {len(roster)} titles")
+                notes.append(
+                    f"enumerate group={group} facets={facet_filter} → {len(roster)} titles"
+                )
 
         return PipelineResult(
             question=question,
@@ -326,14 +352,16 @@ def _format(res: PipelineResult) -> str:
     lines.append(f"  fallback={res.entity_fallback}  chunks={len(res.chunks)}")
     for i, c in enumerate(res.chunks, 1):
         bs = f" final={c.final_score:.3f}" if c.boost else ""
-        lines.append(f"    {i}. vec={c.score:.3f}{bs}  [{c.chunk_type}]  "
-                     f"{c.title} · {c.section_heading}")
+        lines.append(
+            f"    {i}. vec={c.score:.3f}{bs}  [{c.chunk_type}]  {c.title} · {c.section_heading}"
+        )
     lines.append("")
     return "\n".join(lines)
 
 
 def main() -> None:
     import argparse
+
     p = argparse.ArgumentParser(description="Test the router→retriever pipeline")
     p.add_argument("question", nargs="*", help="Question (omit for sample set)")
     p.add_argument("-k", type=int, default=DEFAULT_TOP_K)
@@ -341,6 +369,7 @@ def main() -> None:
     args = p.parse_args()
 
     from rich.console import Console
+
     console = Console()
     console.print("[dim]Loading pipeline (router + retriever)…[/dim]")
     pipe = Pipeline()

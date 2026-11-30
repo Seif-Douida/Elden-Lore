@@ -24,7 +24,7 @@ choose between.
 from __future__ import annotations
 
 import re
-from typing import Optional, TYPE_CHECKING
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from retriever import RetrievedChunk
@@ -32,7 +32,8 @@ if TYPE_CHECKING:
 
 # ── Context assembly ──────────────────────────────────────────────────────────
 
-def format_context(chunks: list["RetrievedChunk"], max_chars: int = 12000) -> str:
+
+def format_context(chunks: list[RetrievedChunk], max_chars: int = 12000) -> str:
     """
     Format retrieved chunks into a grounded context block. Each chunk is labelled
     with its source (title · section) so the model can attribute facts, and we
@@ -71,9 +72,9 @@ def _named_in_answer(title: str, answer_norm: str) -> bool:
 
 
 def format_sources(
-    chunks: list["RetrievedChunk"],
-    entity_focus: Optional[list[str]] = None,
-    answer_text: Optional[str] = None,
+    chunks: list[RetrievedChunk],
+    entity_focus: list[str] | None = None,
+    answer_text: str | None = None,
 ) -> list[dict]:
     """
     Structured source list for the UI's source cards (deduped by url).
@@ -96,38 +97,95 @@ def format_sources(
             if not keep:
                 continue
         seen.add(c.url)
-        sources.append({
-            "title": c.title,
-            "url": c.url,
-            "section": c.section_heading,
-            "image_url": c.image_url or None,   # guard empty string → no broken img slot
-            "category": c.category,
-        })
+        sources.append(
+            {
+                "title": c.title,
+                "url": c.url,
+                "section": c.section_heading,
+                "image_url": c.image_url or None,  # guard empty string → no broken img slot
+                "category": c.category,
+            }
+        )
     return sources
 
 
 # Pages that are about mechanics/stats/comparisons rather than a visual subject —
 # their images (if any) are charts or generic banners, not worth showing.
 _NON_VISUAL_TITLE_HINTS = (
-    "stats", "comparison", "calculating", "motion values", "damage",
-    "status effects", "poise", "hemorrhage", "skills", "level", "hp",
-    "upgrades", "patch notes", "controls", "builds",
-    "walkthrough", "route", "progress route", "game progress",
+    "stats",
+    "comparison",
+    "calculating",
+    "motion values",
+    "damage",
+    "status effects",
+    "poise",
+    "hemorrhage",
+    "skills",
+    "level",
+    "hp",
+    "upgrades",
+    "patch notes",
+    "controls",
+    "builds",
+    "walkthrough",
+    "route",
+    "progress route",
+    "game progress",
     # Category/index hub pages — images are generic wiki graphics, not visual subjects
-    "bosses", "items", "locations", "weapons", "npcs", "npc",
-    "armor", "shields", "sorceries", "incantations", "talismans",
-    "ashes of war", "spells", "endings", "great runes", "spirit ashes",
-    "crystal tears", "cookbooks", "creatures", "merchants",
+    "bosses",
+    "items",
+    "locations",
+    "weapons",
+    "npcs",
+    "npc",
+    "armor",
+    "shields",
+    "sorceries",
+    "incantations",
+    "talismans",
+    "ashes of war",
+    "spells",
+    "endings",
+    "great runes",
+    "spirit ashes",
+    "crystal tears",
+    "cookbooks",
+    "creatures",
+    "merchants",
     # Weapon/magic SUB-category hubs (plural forms; individual items use singular
     # titles, so these won't false-match e.g. "Knight's Greatsword").
-    "daggers", "straight swords", "greatswords", "colossal swords",
-    "colossal weapons", "thrusting swords", "heavy thrusting swords",
-    "curved swords", "curved greatswords", "katanas", "twinblades",
-    "axes", "greataxes", "hammers", "great hammers", "flails",
-    "spears", "great spears", "halberds", "reapers", "whips",
-    "fists", "bows", "light bows", "greatbows", "crossbows",
-    "ballistae", "glintstone staffs", "glintstone staves", "sacred seals",
-    "torches", "throwing blades",
+    "daggers",
+    "straight swords",
+    "greatswords",
+    "colossal swords",
+    "colossal weapons",
+    "thrusting swords",
+    "heavy thrusting swords",
+    "curved swords",
+    "curved greatswords",
+    "katanas",
+    "twinblades",
+    "axes",
+    "greataxes",
+    "hammers",
+    "great hammers",
+    "flails",
+    "spears",
+    "great spears",
+    "halberds",
+    "reapers",
+    "whips",
+    "fists",
+    "bows",
+    "light bows",
+    "greatbows",
+    "crossbows",
+    "ballistae",
+    "glintstone staffs",
+    "glintstone staves",
+    "sacred seals",
+    "torches",
+    "throwing blades",
 )
 
 
@@ -139,9 +197,9 @@ def _is_visual_page(title: str, category: str) -> bool:
 
 
 def select_images(
-    chunks: list["RetrievedChunk"],
-    entity_focus: Optional[list[str]] = None,
-    answer_text: Optional[str] = None,
+    chunks: list[RetrievedChunk],
+    entity_focus: list[str] | None = None,
+    answer_text: str | None = None,
     max_images: int = 4,
 ) -> list[dict]:
     """
@@ -175,8 +233,8 @@ def select_images(
     entity_norm = {e.lower() for e in entity_focus}
     answer_norm = _norm_text(answer_text) if answer_text else ""
 
-    MIN_CONTRIB = 2       # a non-entity page needs >=2 chunks to earn an image
-    STRONG_SCORE = 0.74   # ...unless a single chunk scored this strongly
+    MIN_CONTRIB = 2  # a non-entity page needs >=2 chunks to earn an image
+    STRONG_SCORE = 0.74  # ...unless a single chunk scored this strongly
 
     # Aggregate per source page.
     pages: dict[str, dict] = {}
@@ -185,14 +243,17 @@ def select_images(
             continue
         if not _is_visual_page(c.title, c.category):
             continue
-        p = pages.setdefault(c.url, {
-            "image_url": c.image_url,
-            "title": c.title,
-            "url": c.url,
-            "count": 0,
-            "best": 0.0,
-            "is_entity": c.title.lower() in entity_norm,
-        })
+        p = pages.setdefault(
+            c.url,
+            {
+                "image_url": c.image_url,
+                "title": c.title,
+                "url": c.url,
+                "count": 0,
+                "best": 0.0,
+                "is_entity": c.title.lower() in entity_norm,
+            },
+        )
         p["count"] += 1
         p["best"] = max(p["best"], c.final_score if c.boost else c.score)
 
@@ -216,6 +277,7 @@ def select_images(
     # — e.g. the "Endings" page — beat the specific on-topic page.)
     def _named(p: dict) -> bool:
         return bool(answer_norm) and _named_in_answer(p["title"], answer_norm)
+
     ranked = sorted(
         qualified,
         key=lambda p: (p["is_entity"], _named(p), p["best"], p["count"]),
@@ -352,31 +414,36 @@ CRYPTIC_SYSTEM = CRYPTIC_RESTRAINED
 
 # ── Message assembly ──────────────────────────────────────────────────────────
 
+
 def format_roster(group: str, titles: list[str], max_show: int = 15) -> str:
     """A precise roster (from Qdrant metadata) for enumeration / relational / ranked
     questions: the authoritative answer set the model must use instead of deriving a
     list from the passages (or hallucinating). Entries like "Bull-Goat Armor (26.5)"
     mark a RANKED list (superlatives), where the first entry is the answer."""
     import re
+
     n = len(titles)
     shown = titles[:max_show]
     ranked = any(re.search(r"\([\d.]+\)\s*$", t) for t in shown)
     if ranked:
-        return (f"RANKED LIST — {group}, best first ({n} total). The FIRST entry is "
-                f"the answer to a 'most/least/-est' question. Top {len(shown)}: "
-                f"{'; '.join(shown)}.")
-    return (f"COMPLETE LIST — {group}: {n} total. "
-            f"Examples ({len(shown)} of {n}): {', '.join(shown)}.")
+        return (
+            f"RANKED LIST — {group}, best first ({n} total). The FIRST entry is "
+            f"the answer to a 'most/least/-est' question. Top {len(shown)}: "
+            f"{'; '.join(shown)}."
+        )
+    return (
+        f"COMPLETE LIST — {group}: {n} total. Examples ({len(shown)} of {n}): {', '.join(shown)}."
+    )
 
 
 def build_messages(
     question: str,
-    chunks: list["RetrievedChunk"],
+    chunks: list[RetrievedChunk],
     tone: str = "scholar",
-    history: Optional[str] = None,
-    cryptic_variant: Optional[str] = None,
-    enumerate_group: Optional[str] = None,
-    roster: Optional[list[str]] = None,
+    history: str | None = None,
+    cryptic_variant: str | None = None,
+    enumerate_group: str | None = None,
+    roster: list[str] | None = None,
 ) -> list[tuple[str, str]]:
     """
     Assemble the (role, content) message list for the LLM.
@@ -417,14 +484,20 @@ if __name__ == "__main__":
         section_heading: str
         raw_text: str
         url: str = "https://example.com"
-        image_url: Optional[str] = None
+        image_url: str | None = None
         category: str = "lore"
 
     stub_chunks = [
-        _Stub("Starscourge Radahn", "Combat information",
-              "Drops 70,000 runes, Remembrance of the Starscourge, Radahn's Great Rune."),
-        _Stub("Starscourge Radahn", "Overview",
-              "Radahn is a demigod who held back the stars with his gravity magic."),
+        _Stub(
+            "Starscourge Radahn",
+            "Combat information",
+            "Drops 70,000 runes, Remembrance of the Starscourge, Radahn's Great Rune.",
+        ),
+        _Stub(
+            "Starscourge Radahn",
+            "Overview",
+            "Radahn is a demigod who held back the stars with his gravity magic.",
+        ),
     ]
 
     print("=" * 70)
