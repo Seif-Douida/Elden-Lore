@@ -11,6 +11,7 @@ Every merged row is keyed to the CURRENT chunk's id + fresh to_payload(); the ve
 is looked up by content hash so it always matches the text. Fails loudly if any
 current chunk lacks a vector.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -34,7 +35,7 @@ def chash(url: str, raw_text: str) -> str:
 
 def load_content_map(d: Path) -> dict[str, np.ndarray]:
     vecs = np.load(d / "vectors.npy")
-    payloads = [json.loads(l) for l in (d / "payloads.jsonl").open(encoding="utf-8")]
+    payloads = [json.loads(line) for line in (d / "payloads.jsonl").open(encoding="utf-8")]
     assert len(vecs) == len(payloads), f"{d}: vec/payload length mismatch"
     m: dict[str, np.ndarray] = {}
     for v, p in zip(vecs, payloads):
@@ -48,7 +49,7 @@ def main() -> None:
     changed_map = load_content_map(CHANGED)
     print(f"  old_map={len(old_map):,}  changed_map={len(changed_map):,}")
 
-    chunks = [json.loads(l) for l in CHUNKS.open(encoding="utf-8")]
+    chunks = [json.loads(line) for line in CHUNKS.open(encoding="utf-8")]
     print(f"  current chunks={len(chunks):,}")
 
     out_vecs: list[np.ndarray] = []
@@ -72,7 +73,7 @@ def main() -> None:
                 print(f"  MISSING vector for {c['title']} :: {c['raw_text'][:60]!r}")
             continue
         pid = point_id(c["chunk_id"])
-        if pid in seen_ids:      # position-based ids should be unique per corpus
+        if pid in seen_ids:  # position-based ids should be unique per corpus
             print(f"  DUP id {pid} for {c['title']}")
         seen_ids.add(pid)
         out_vecs.append(v)

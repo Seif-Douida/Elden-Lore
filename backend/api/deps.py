@@ -11,8 +11,8 @@ from __future__ import annotations
 
 from fastapi import Request
 
-from core.pipeline import Pipeline
 from core.generate import Generator
+from core.pipeline import Pipeline
 
 
 def get_pipeline(request: Request) -> Pipeline:

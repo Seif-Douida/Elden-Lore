@@ -20,12 +20,12 @@ image are assembled from the chunks for the UI to render as cards.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
-from typing import Iterator, Optional
 
+from core.llm import get_chat_llm
 from core.pipeline import Pipeline, PipelineResult
 from core.prompts import build_messages, format_sources, select_images
-from core.llm import get_chat_llm
 
 # A friendly message when there's nothing to answer from.
 _NO_CONTEXT_FALLBACK = (
@@ -53,11 +53,13 @@ def _chunk_text(chunk) -> str:
     return str(c) if c else ""
 
 
-def _extract_model(chunk) -> Optional[str]:
+def _extract_model(chunk) -> str | None:
     """Best-effort: which model produced this streamed chunk (after any fallback).
     Provider metadata varies, so check the usual spots and take the first hit."""
-    for src in (getattr(chunk, "response_metadata", None),
-                getattr(chunk, "additional_kwargs", None)):
+    for src in (
+        getattr(chunk, "response_metadata", None),
+        getattr(chunk, "additional_kwargs", None),
+    ):
         if isinstance(src, dict):
             for key in ("model_name", "model"):
                 v = src.get(key)
@@ -69,9 +71,10 @@ def _extract_model(chunk) -> Optional[str]:
 @dataclass
 class GenerationResult:
     """Everything the UI needs: the answer text, sources, images, and metadata."""
+
     answer: str
     sources: list[dict] = field(default_factory=list)
-    images: list[dict] = field(default_factory=list)   # [{image_url, title, url}]
+    images: list[dict] = field(default_factory=list)  # [{image_url, title, url}]
     tone: str = "scholar"
     used_retrieval: bool = True
     entity_fallback: bool = False
@@ -82,8 +85,9 @@ class Generator:
         self._llm = get_chat_llm()
 
     # ── streaming (pure) ─────────────────────────────────────────────────────
-    def stream(self, result: PipelineResult, history: Optional[str] = None,
-               trace: Optional[dict] = None) -> Iterator[str]:
+    def stream(
+        self, result: PipelineResult, history: str | None = None, trace: dict | None = None
+    ) -> Iterator[str]:
         """
         Yield answer tokens for a PipelineResult. The SSE endpoints wrap this
         directly. Pass a mutable `trace` dict to capture which model actually
@@ -96,10 +100,12 @@ class Generator:
         # No retrieval (greeting/chitchat) → answer conversationally, no context.
         if not result.retrieved:
             messages = [
-                ("system",
-                 "You are a friendly Elden Ring assistant. The player said "
-                 "something conversational, not a wiki question. Reply briefly "
-                 "and warmly, and invite them to ask about the game."),
+                (
+                    "system",
+                    "You are a friendly Elden Ring assistant. The player said "
+                    "something conversational, not a wiki question. Reply briefly "
+                    "and warmly, and invite them to ask about the game.",
+                ),
                 ("human", result.question),
             ]
             yield from self._stream_llm(messages, trace)
@@ -122,7 +128,7 @@ class Generator:
         )
         yield from self._stream_llm(messages, trace)
 
-    def _stream_llm(self, messages, trace: Optional[dict]) -> Iterator[str]:
+    def _stream_llm(self, messages, trace: dict | None) -> Iterator[str]:
         """Stream tokens from the chat chain, recording the answering model."""
         for chunk in self._llm.stream(messages):
             if trace is not None and "model" not in trace:
@@ -136,7 +142,8 @@ class Generator:
     # ── metadata (sources + images) ──────────────────────────────────────────
     @staticmethod
     def assemble_metadata(
-        result: PipelineResult, answer_text: Optional[str] = None,
+        result: PipelineResult,
+        answer_text: str | None = None,
     ) -> tuple[list[dict], list[dict]]:
         """
         Build source cards + images for the UI. Pass the generated `answer_text`
@@ -158,8 +165,7 @@ class Generator:
         return sources, images
 
 
-def answer_stats(result: PipelineResult, model: Optional[str],
-                 extra_timings: dict) -> dict:
+def answer_stats(result: PipelineResult, model: str | None, extra_timings: dict) -> dict:
     """
     One flat dict summarising a request for structured logging + the SSE `done`
     event: which model answered, routing decision, retrieval shape, and the full
@@ -188,6 +194,7 @@ def answer_stats(result: PipelineResult, model: Optional[str],
 
 # ── Full-stack convenience runner ─────────────────────────────────────────────
 
+
 class Assistant:
     """question → pipeline → generation, in one object. For testing/simple use."""
 
@@ -195,13 +202,11 @@ class Assistant:
         self._pipeline = Pipeline()
         self._generator = Generator()
 
-    def stream_answer(self, question: str, history: Optional[str] = None,
-                      k: int = 8) -> Iterator[str]:
+    def stream_answer(self, question: str, history: str | None = None, k: int = 8) -> Iterator[str]:
         result = self._pipeline.run(question, history=history, k=k)
         yield from self._generator.stream(result, history=history)
 
-    def answer(self, question: str, history: Optional[str] = None,
-               k: int = 8) -> GenerationResult:
+    def answer(self, question: str, history: str | None = None, k: int = 8) -> GenerationResult:
         """Non-streaming convenience: collects the stream and bundles metadata."""
         result = self._pipeline.run(question, history=history, k=k)
         text = "".join(self._generator.stream(result, history=history))
@@ -218,14 +223,17 @@ class Assistant:
 
 # ── CLI: type a question, watch it stream ─────────────────────────────────────
 
+
 def main() -> None:
     import argparse
+
     p = argparse.ArgumentParser(description="Ask the Elden Ring assistant")
     p.add_argument("question", nargs="*", help="Your question")
     p.add_argument("-k", type=int, default=8)
     args = p.parse_args()
 
     from rich.console import Console
+
     console = Console()
 
     question = " ".join(args.question) or "Tell me the story of Queen Marika"
@@ -236,9 +244,11 @@ def main() -> None:
     console.print("[bold]Answer:[/bold]")
     # Stream to the console live
     result = assistant._pipeline.run(question, k=args.k)
-    console.print(f"[dim](tone={result.decision.tone}, "
-                  f"chunks={len(result.chunks)}, "
-                  f"fallback={result.entity_fallback})[/dim]\n")
+    console.print(
+        f"[dim](tone={result.decision.tone}, "
+        f"chunks={len(result.chunks)}, "
+        f"fallback={result.entity_fallback})[/dim]\n"
+    )
     parts: list[str] = []
     for token in assistant._generator.stream(result):
         parts.append(token)

@@ -30,8 +30,8 @@ console = Console()
 
 # chunks.jsonl lives in the data pipeline output
 CHUNKS_FILE = Path("data_pipeline/data/chunks.jsonl")
-OUT_DIR     = Path("backend/core/data")
-OUT_FILE    = OUT_DIR / "gazetteer.json"
+OUT_DIR = Path("backend/core/data")
+OUT_FILE = OUT_DIR / "gazetteer.json"
 
 
 def build() -> None:
@@ -51,11 +51,10 @@ def build() -> None:
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     payload = {
-        "entities": dict(counter),     # name → frequency across all chunks
+        "entities": dict(counter),  # name → frequency across all chunks
         "count": len(counter),
     }
-    OUT_FILE.write_text(json.dumps(payload, ensure_ascii=False, indent=2),
-                        encoding="utf-8")
+    OUT_FILE.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
     console.print(f"[green]Built gazetteer[/green] from {n_chunks} chunks")
     console.print(f"  unique entities: {len(counter)}")

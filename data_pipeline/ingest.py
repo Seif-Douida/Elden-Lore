@@ -33,12 +33,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
-from pathlib import Path
-from typing import Optional
 
-from rich.console import Console
-from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, TaskProgressColumn
 from dotenv import load_dotenv
+from rich.console import Console
+from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
 
 from common import DATA_DIR
 
@@ -47,17 +45,18 @@ console = Console()
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 
-CHUNKS_FILE     = DATA_DIR / "chunks.jsonl"
-EMBED_MODEL     = "BAAI/bge-base-en-v1.5"
-VECTOR_DIM      = 768
+CHUNKS_FILE = DATA_DIR / "chunks.jsonl"
+EMBED_MODEL = "BAAI/bge-base-en-v1.5"
+VECTOR_DIM = 768
 COLLECTION_NAME = os.getenv("QDRANT_COLLECTION_NAME", "elden_ring")
 
 QDRANT_HOST = os.getenv("QDRANT_HOST", "localhost")
 QDRANT_PORT = int(os.getenv("QDRANT_PORT", "6333"))
 QDRANT_API_KEY = os.getenv("QDRANT_API_KEY") or None
 
-EMBED_BATCH  = int(os.getenv("EMBED_BATCH", "64"))    # encode batch (GPU-tuned)
-UPSERT_BATCH = int(os.getenv("UPSERT_BATCH", "256"))   # points per Qdrant upsert
+EMBED_BATCH = int(os.getenv("EMBED_BATCH", "64"))  # encode batch (GPU-tuned)
+UPSERT_BATCH = int(os.getenv("UPSERT_BATCH", "256"))  # points per Qdrant upsert
+
 
 # Device selection: CUDA if available, else CPU. Override with EMBED_DEVICE=cpu.
 def _select_device() -> str:
@@ -66,6 +65,7 @@ def _select_device() -> str:
         return forced
     try:
         import torch
+
         if torch.cuda.is_available():
             return "cuda"
     except Exception:
@@ -74,6 +74,7 @@ def _select_device() -> str:
 
 
 # ── Point id ──────────────────────────────────────────────────────────────────
+
 
 def point_id(chunk_id: str) -> int:
     """
@@ -85,29 +86,33 @@ def point_id(chunk_id: str) -> int:
 
 # ── Load chunks ───────────────────────────────────────────────────────────────
 
-def load_chunks(limit: Optional[int]) -> list[dict]:
+
+def load_chunks(limit: int | None) -> list[dict]:
     if not CHUNKS_FILE.exists():
         console.print(f"[red]No chunks file at {CHUNKS_FILE}. Run chunker.py first.[/red]")
         return []
-    rows = [json.loads(l) for l in CHUNKS_FILE.open(encoding="utf-8")]
+    rows = [json.loads(line) for line in CHUNKS_FILE.open(encoding="utf-8")]
     return rows[:limit] if limit else rows
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────
 
-def run(limit: Optional[int] = None, recreate: bool = False) -> None:
+
+def run(limit: int | None = None, recreate: bool = False) -> None:
     chunks = load_chunks(limit)
     if not chunks:
         return
     console.print(f"[bold cyan]Ingesting {len(chunks)} chunks[/bold cyan]")
 
     # Imports deferred so --help is instant
-    from sentence_transformers import SentenceTransformer
     from qdrant_client import QdrantClient
     from qdrant_client.models import (
-        Distance, VectorParams, PointStruct,
+        Distance,
         PayloadSchemaType,
+        PointStruct,
+        VectorParams,
     )
+    from sentence_transformers import SentenceTransformer
 
     # 1. Embedding model — on GPU if available
     device = _select_device()
@@ -116,6 +121,7 @@ def run(limit: Optional[int] = None, recreate: bool = False) -> None:
     if device == "cuda":
         try:
             import torch
+
             name = torch.cuda.get_device_name(0)
             vram = torch.cuda.get_device_properties(0).total_memory / 1e9
             console.print(f"[dim]GPU: {name} ({vram:.1f} GB) · batch={EMBED_BATCH}[/dim]")
@@ -128,9 +134,9 @@ def run(limit: Optional[int] = None, recreate: bool = False) -> None:
         host=QDRANT_HOST,
         port=QDRANT_PORT,
         api_key=QDRANT_API_KEY,
-        https=False,                 # local Qdrant speaks plain HTTP, not TLS
+        https=False,  # local Qdrant speaks plain HTTP, not TLS
         prefer_grpc=False,
-        check_compatibility=False,   # skip the version-probe warning
+        check_compatibility=False,  # skip the version-probe warning
     )
 
     # 3. Collection
@@ -147,56 +153,69 @@ def run(limit: Optional[int] = None, recreate: bool = False) -> None:
         )
         # Payload indexes for fast filtering
         for field, schema in [
-            ("category",   PayloadSchemaType.KEYWORD),
+            ("category", PayloadSchemaType.KEYWORD),
             ("chunk_type", PayloadSchemaType.KEYWORD),
-            ("doc_type",   PayloadSchemaType.KEYWORD),
-            ("entities",   PayloadSchemaType.KEYWORD),
+            ("doc_type", PayloadSchemaType.KEYWORD),
+            ("entities", PayloadSchemaType.KEYWORD),
             ("breadcrumb", PayloadSchemaType.KEYWORD),
-            ("title",      PayloadSchemaType.KEYWORD),
+            ("title", PayloadSchemaType.KEYWORD),
         ]:
             client.create_payload_index(COLLECTION_NAME, field_name=field, field_schema=schema)
-        console.print("[dim]Payload indexes created: category, chunk_type, doc_type, entities, breadcrumb, title[/dim]")
+        console.print(
+            "[dim]Payload indexes created: category, chunk_type, doc_type, entities, "
+            "breadcrumb, title[/dim]"
+        )
     else:
-        console.print(f"[dim]Collection '{COLLECTION_NAME}' exists — upserting (use --recreate to rebuild)[/dim]")
+        console.print(
+            f"[dim]Collection '{COLLECTION_NAME}' exists — upserting "
+            "(use --recreate to rebuild)[/dim]"
+        )
 
     # 4. Embed + upsert in batches
     with Progress(
-        SpinnerColumn(), TextColumn("[progress.description]{task.description}"),
-        BarColumn(), TaskProgressColumn(), console=console,
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        BarColumn(),
+        TaskProgressColumn(),
+        console=console,
     ) as progress:
         task = progress.add_task("Embedding + upserting...", total=len(chunks))
 
         buffer: list[PointStruct] = []
         for start in range(0, len(chunks), EMBED_BATCH):
-            batch = chunks[start:start + EMBED_BATCH]
+            batch = chunks[start : start + EMBED_BATCH]
             texts = [c["text"] for c in batch]
 
             # bge passages embedded as-is; normalize for cosine
             vectors = model.encode(
-                texts, batch_size=EMBED_BATCH,
-                normalize_embeddings=True, show_progress_bar=False,
+                texts,
+                batch_size=EMBED_BATCH,
+                normalize_embeddings=True,
+                show_progress_bar=False,
             )
 
             for chunk, vec in zip(batch, vectors):
                 payload = {
-                    "text":            chunk["text"],
-                    "raw_text":        chunk["raw_text"],
-                    "url":             chunk["url"],
-                    "title":           chunk["title"],
-                    "category":        chunk["category"],
-                    "doc_type":        chunk["doc_type"],
-                    "breadcrumb":      chunk["breadcrumb"],
+                    "text": chunk["text"],
+                    "raw_text": chunk["raw_text"],
+                    "url": chunk["url"],
+                    "title": chunk["title"],
+                    "category": chunk["category"],
+                    "doc_type": chunk["doc_type"],
+                    "breadcrumb": chunk["breadcrumb"],
                     "section_heading": chunk["section_heading"],
-                    "chunk_type":      chunk["chunk_type"],
-                    "entities":        chunk["entities"],
-                    "image_url":       chunk["image_url"],
-                    "source_type":     chunk.get("source_type", "wiki"),
+                    "chunk_type": chunk["chunk_type"],
+                    "entities": chunk["entities"],
+                    "image_url": chunk["image_url"],
+                    "source_type": chunk.get("source_type", "wiki"),
                 }
-                buffer.append(PointStruct(
-                    id=point_id(chunk["chunk_id"]),
-                    vector=vec.tolist(),
-                    payload=payload,
-                ))
+                buffer.append(
+                    PointStruct(
+                        id=point_id(chunk["chunk_id"]),
+                        vector=vec.tolist(),
+                        payload=payload,
+                    )
+                )
 
             progress.update(task, advance=len(batch))
 
@@ -212,9 +231,12 @@ def run(limit: Optional[int] = None, recreate: bool = False) -> None:
     # "stop the container while it's still optimizing → truncated payload file"
     # corruption we hit last time. We poll until indexed == total (or green).
     import time
-    console.print("[dim]Waiting for Qdrant to finish indexing (do not stop the container yet)…[/dim]")
+
+    console.print(
+        "[dim]Waiting for Qdrant to finish indexing (do not stop the container yet)…[/dim]"
+    )
     target = len(chunks)
-    for _ in range(120):                      # up to ~4 minutes
+    for _ in range(120):  # up to ~4 minutes
         info = client.get_collection(COLLECTION_NAME)
         indexed = info.indexed_vectors_count or 0
         status = info.status
@@ -247,10 +269,12 @@ def run(limit: Optional[int] = None, recreate: bool = False) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Elden Ring wiki — Qdrant ingest")
-    parser.add_argument("--limit", type=int, default=None,
-                        help="Ingest only the first N chunks (testing)")
-    parser.add_argument("--recreate", action="store_true",
-                        help="Drop and rebuild the collection from scratch")
+    parser.add_argument(
+        "--limit", type=int, default=None, help="Ingest only the first N chunks (testing)"
+    )
+    parser.add_argument(
+        "--recreate", action="store_true", help="Drop and rebuild the collection from scratch"
+    )
     args = parser.parse_args()
     run(limit=args.limit, recreate=args.recreate)
 

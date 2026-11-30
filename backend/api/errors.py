@@ -8,8 +8,8 @@ main.py so every failure returns a predictable JSON shape.
 from __future__ import annotations
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
 from api.logging_config import get_logger
 

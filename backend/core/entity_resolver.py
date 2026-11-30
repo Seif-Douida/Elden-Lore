@@ -25,13 +25,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Optional
 
 GAZETTEER_FILE = Path(__file__).parent / "data" / "gazetteer.json"
 
-DEFAULT_SHORTLIST   = 5
-SCORE_FLOOR         = 60.0   # below this, treat as "no confident match"
-FREQ_TIEBREAK_BAND  = 5.0    # scores within this many points count as a tie
+DEFAULT_SHORTLIST = 5
+SCORE_FLOOR = 60.0  # below this, treat as "no confident match"
+FREQ_TIEBREAK_BAND = 5.0  # scores within this many points count as a tie
 
 # Phonetic matching catches homophone typos that edit-distance misses, e.g.
 # "Melania" is edit-closer to "Melina" than to "Malenia", but all three are
@@ -39,6 +38,7 @@ FREQ_TIEBREAK_BAND  = 5.0    # scores within this many points count as a tie
 # shortlist where the router LLM can pick it using question context.
 try:
     import jellyfish  # noqa: F401
+
     _HAVE_JELLYFISH = True
 except Exception:
     _HAVE_JELLYFISH = False
@@ -52,6 +52,7 @@ def _phonetic_key(s: str) -> str:
         except Exception:
             pass
     import re
+
     s = s.lower()
     if not s:
         return ""
@@ -72,8 +73,7 @@ class EntityResolver:
         self._phon: dict[str, str] = {n: _phonetic_key(n) for n in self._names}
 
     # ── core resolution ──────────────────────────────────────────────────────
-    def resolve(self, mention: str, shortlist: int = DEFAULT_SHORTLIST
-                ) -> list[tuple[str, float]]:
+    def resolve(self, mention: str, shortlist: int = DEFAULT_SHORTLIST) -> list[tuple[str, float]]:
         """
         Return up to `shortlist` (canonical_name, score) candidates, best first.
         Empty list if nothing clears SCORE_FLOOR.
@@ -119,25 +119,36 @@ class EntityResolver:
         out = [(n, float(s)) for n, s in scored if s >= SCORE_FLOOR][:shortlist]
         return out
 
-    def best(self, mention: str) -> Optional[str]:
+    def best(self, mention: str) -> str | None:
         """Single best canonical name, or None if no confident match."""
         r = self.resolve(mention, shortlist=1)
         return r[0][0] if r else None
 
-    def resolve_many(self, mentions: list[str], shortlist: int = DEFAULT_SHORTLIST
-                     ) -> dict[str, list[tuple[str, float]]]:
+    def resolve_many(
+        self, mentions: list[str], shortlist: int = DEFAULT_SHORTLIST
+    ) -> dict[str, list[tuple[str, float]]]:
         return {m: self.resolve(m, shortlist) for m in mentions}
 
 
 # ── CLI test ──────────────────────────────────────────────────────────────────
 
+
 def main() -> None:
     import sys
+
     from rich.console import Console
+
     console = Console()
 
-    mentions = sys.argv[1:] or ["Melania", "Malenia", "marika", "godric",
-                                 "bloodhounds fang", "ranni", "radan"]
+    mentions = sys.argv[1:] or [
+        "Melania",
+        "Malenia",
+        "marika",
+        "godric",
+        "bloodhounds fang",
+        "ranni",
+        "radan",
+    ]
     try:
         resolver = EntityResolver()
     except FileNotFoundError as e:

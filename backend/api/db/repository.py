@@ -8,20 +8,22 @@ Keeps persistence logic in one testable place.
 from __future__ import annotations
 
 import uuid
-from typing import Optional, Sequence
+from collections.abc import Sequence
 
-from sqlalchemy import select, update, func
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from api.db.models import Conversation, Message
 
-
 # ── Conversations ─────────────────────────────────────────────────────────────
 
+
 async def create_conversation(
-    db: AsyncSession, user_id: Optional[uuid.UUID],
-    title: str = "New conversation", tone: str = "scholar",
+    db: AsyncSession,
+    user_id: uuid.UUID | None,
+    title: str = "New conversation",
+    tone: str = "scholar",
 ) -> Conversation:
     conv = Conversation(user_id=user_id, title=title, tone=tone)
     db.add(conv)
@@ -30,9 +32,7 @@ async def create_conversation(
     return conv
 
 
-async def list_conversations(
-    db: AsyncSession, user_id: Optional[uuid.UUID]
-) -> Sequence[Conversation]:
+async def list_conversations(db: AsyncSession, user_id: uuid.UUID | None) -> Sequence[Conversation]:
     stmt = (
         select(Conversation)
         .where(Conversation.user_id == user_id)
@@ -42,21 +42,24 @@ async def list_conversations(
 
 
 async def get_conversation(
-    db: AsyncSession, conv_id: uuid.UUID, user_id: Optional[uuid.UUID],
+    db: AsyncSession,
+    conv_id: uuid.UUID,
+    user_id: uuid.UUID | None,
     with_messages: bool = False,
-) -> Optional[Conversation]:
-    stmt = select(Conversation).where(
-        Conversation.id == conv_id, Conversation.user_id == user_id
-    )
+) -> Conversation | None:
+    stmt = select(Conversation).where(Conversation.id == conv_id, Conversation.user_id == user_id)
     if with_messages:
         stmt = stmt.options(selectinload(Conversation.messages))
     return (await db.execute(stmt)).scalar_one_or_none()
 
 
 async def rename_conversation(
-    db: AsyncSession, conv_id: uuid.UUID, user_id: Optional[uuid.UUID],
-    title: Optional[str] = None, tone: Optional[str] = None,
-) -> Optional[Conversation]:
+    db: AsyncSession,
+    conv_id: uuid.UUID,
+    user_id: uuid.UUID | None,
+    title: str | None = None,
+    tone: str | None = None,
+) -> Conversation | None:
     conv = await get_conversation(db, conv_id, user_id)
     if conv is None:
         return None
@@ -70,7 +73,7 @@ async def rename_conversation(
 
 
 async def delete_conversation(
-    db: AsyncSession, conv_id: uuid.UUID, user_id: Optional[uuid.UUID]
+    db: AsyncSession, conv_id: uuid.UUID, user_id: uuid.UUID | None
 ) -> bool:
     conv = await get_conversation(db, conv_id, user_id)
     if conv is None:
@@ -82,29 +85,35 @@ async def delete_conversation(
 
 # ── Messages ──────────────────────────────────────────────────────────────────
 
+
 async def add_message(
-    db: AsyncSession, conv_id: uuid.UUID, role: str, content: str,
-    sources: Optional[list] = None, images: Optional[list] = None,
-    tone: Optional[str] = None,
+    db: AsyncSession,
+    conv_id: uuid.UUID,
+    role: str,
+    content: str,
+    sources: list | None = None,
+    images: list | None = None,
+    tone: str | None = None,
 ) -> Message:
     msg = Message(
-        conversation_id=conv_id, role=role, content=content,
-        sources=sources, images=images, tone=tone,
+        conversation_id=conv_id,
+        role=role,
+        content=content,
+        sources=sources,
+        images=images,
+        tone=tone,
     )
     db.add(msg)
     # Touch the conversation's updated_at so recent convos sort first.
     await db.execute(
-        update(Conversation).where(Conversation.id == conv_id)
-        .values(updated_at=func.now())
+        update(Conversation).where(Conversation.id == conv_id).values(updated_at=func.now())
     )
     await db.commit()
     await db.refresh(msg)
     return msg
 
 
-async def get_recent_messages(
-    db: AsyncSession, conv_id: uuid.UUID, limit: int
-) -> list[Message]:
+async def get_recent_messages(db: AsyncSession, conv_id: uuid.UUID, limit: int) -> list[Message]:
     """Most recent `limit` messages, returned in chronological order."""
     stmt = (
         select(Message)
