@@ -40,6 +40,9 @@ async def lifespan(app: FastAPI):
 
     app.state.pipeline = Pipeline()
     app.state.generator = Generator()
+    # Uvicorn accepts requests only after the lifespan startup finishes, so the
+    # first visitor gets a warm model and warm Qdrant pages.
+    warm_up(app.state.pipeline)
 
     # Build the DB engine if a database is configured (persistence is optional
     # in pure-retrieval/dev runs).
@@ -60,6 +63,18 @@ async def lifespan(app: FastAPI):
     await dispose_engine()
     app.state.pipeline = None
     app.state.generator = None
+
+
+def warm_up(pipeline) -> dict | None:
+    """Best effort: a Qdrant blip at boot is logged, never fatal (the API still
+    starts; the first request is just slower)."""
+    try:
+        timings = pipeline.warm_up()
+    except Exception:
+        log.warning("warmup.failed", exc_info=True)
+        return None
+    log.info("warmup", extra={"fields": timings})
+    return timings
 
 
 def _safe_tiers():

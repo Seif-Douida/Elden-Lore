@@ -1,0 +1,76 @@
+name: Canary
+
+# Daily end-to-end check through the public API (deploy/checks/canary.py): real
+# questions, real LLM, real retrieval. A failure opens ONE issue labelled
+# `canary`; the next green run closes it. Costs 3 questions of the daily budget.
+# Inert until the repo variable API_URL is set.
+
+on:
+  schedule:
+    - cron: "0 13 * * *" # 13:00 UTC, after the VM's backup/retention timers
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  actions: write # keepalive below
+
+concurrency:
+  group: canary
+  cancel-in-progress: false
+
+jobs:
+  canary:
+    if: vars.API_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+
+      - name: Ask the live API
+        id: run
+        continue-on-error: true
+        env:
+          API_URL: ${{ vars.API_URL }}
+        run: python deploy/checks/canary.py "$API_URL" | tee canary.txt
+
+      - name: Open an incident issue
+        if: steps.run.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh label create canary --color D93F0B --description "End-to-end canary failing" --force -R "$GITHUB_REPOSITORY"
+          open="$(gh issue list -R "$GITHUB_REPOSITORY" --label canary --state open --json number --jq '.[0].number')"
+          if [ -z "$open" ]; then
+            { echo '```'; cat canary.txt; echo '```'; echo; echo "Run: $RUN_URL"; } > body.md
+            gh issue create -R "$GITHUB_REPOSITORY" --label canary --title "Canary: answers are failing" --body-file body.md
+          else
+            gh issue comment "$open" -R "$GITHUB_REPOSITORY" --body "Still failing: $RUN_URL"
+          fi
+          exit 1
+
+      - name: Close recovered incidents
+        if: steps.run.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          for n in $(gh issue list -R "$GITHUB_REPOSITORY" --label canary --state open --json number --jq '.[].number'); do
+            gh issue close "$n" -R "$GITHUB_REPOSITORY" --comment "Recovered: $(date -u +%FT%TZ) ($RUN_URL)"
+          done
+
+      - name: Keepalive for scheduled workflows
+        # GitHub disables scheduled workflows in a public repo after 60 days without
+        # repository activity. Re-enabling them through the API is the approach the
+        # common keepalive actions use; GitHub's docs don't state it resets the
+        # timer, so deploy/README.md says how to spot and re-enable a disabled one.
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow enable uptime.yml -R "$GITHUB_REPOSITORY" || true
+          gh workflow enable canary.yml -R "$GITHUB_REPOSITORY" || true

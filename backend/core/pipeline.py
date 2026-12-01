@@ -122,6 +122,10 @@ class Pipeline:
         self._router = router if router is not None else Router()
         self._retriever = retriever if retriever is not None else Retriever()
 
+    def warm_up(self) -> dict[str, int]:
+        """Warm the retrieval path before serving (see Retriever.warm_up)."""
+        return self._retriever.warm_up()
+
     def run(
         self, question: str, history: str | None = None, k: int = DEFAULT_TOP_K
     ) -> PipelineResult:

@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
+from datetime import timedelta
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -81,6 +82,16 @@ async def delete_conversation(
     await db.delete(conv)
     await db.commit()
     return True
+
+
+async def prune_conversations(db: AsyncSession, older_than: timedelta) -> int:
+    """Retention: delete conversations idle for longer than `older_than` (their
+    messages go with them, ON DELETE CASCADE). `updated_at` is the last activity:
+    add_message touches it. Returns how many were deleted."""
+    stmt = delete(Conversation).where(Conversation.updated_at < func.now() - older_than)
+    result = await db.execute(stmt)
+    await db.commit()
+    return result.rowcount or 0
 
 
 # ── Messages ──────────────────────────────────────────────────────────────────

@@ -1,0 +1,5 @@
+# Shell scripts, Caddy and systemd files run on Linux: always LF, even in a Windows checkout.
+*.sh text eol=lf
+deploy/Caddyfile text eol=lf
+deploy/host/rclone.conf text eol=lf
+deploy/host/systemd/* text eol=lf

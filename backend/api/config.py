@@ -67,6 +67,10 @@ class Settings(BaseSettings):
     # The provider's quota day (Gemini's daily quotas reset at midnight Pacific).
     budget_timezone: str = Field(default="America/Los_Angeles", alias="BUDGET_TIMEZONE")
 
+    # ── Retention (api/maintenance.py, run nightly) ──────────────────────────
+    # Anonymous conversations idle longer than this are deleted.
+    retention_days: int = Field(default=90, alias="RETENTION_DAYS")
+
     # ── Derived helpers ──────────────────────────────────────────────────────
     @property
     def is_dev(self) -> bool:

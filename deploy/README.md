@@ -1,0 +1,124 @@
+# Operating Elden Path
+
+The API, the vector database and Postgres run on one Oracle Cloud A1 VM (arm64, Always Free),
+shared with another project. The website is on Vercel. Everything on the VM comes from this
+directory, except one secrets file that never leaves the VM.
+
+| Piece | Where | Notes |
+| --- | --- | --- |
+| Website | Vercel project `elden-path` | `eldenpath.seifdouida.me`, `elden-path.vercel.app` |
+| HTTPS + reverse proxy | Caddy (`compose.yaml`) | `api.eldenpath.seifdouida.me`, Let's Encrypt, the only public ports (80, 443) |
+| API | `ghcr.io/seif-douida/elden-path-api:sha-<commit>` | built by `.github/workflows/image.yml` (arm64) |
+| Corpus | Qdrant 1.16.1, collection `elden_ring` | loaded from a snapshot (`corpus.json`); host-only port 6333 |
+| Conversations + daily budget | Postgres 16 | not published |
+| Secrets | `/opt/elden-path/.env` (mode 600) | template: `env.example` |
+| Backups | OCI Object Storage `elden-path-backups` | `pg/` nightly, `corpus/` per corpus version; no keys on the VM |
+| Watchers | GitHub Actions | `uptime.yml` (15 min), `canary.yml` (daily), issues labelled `uptime` / `canary` |
+
+Layout on the VM: `/opt/elden-path/{repo/, .env, backups/, last-good}`. Memory caps keep the stack
+under ~3.5 GB; all host scripts print a PASS/FAIL summary and exit non-zero on failure.
+
+## Deploy, roll back, switch off
+
+```bash
+cd /opt/elden-path/repo
+deploy/host/deploy.sh <commit-sha-on-main>         # image for that commit must exist (CI, ~10 min)
+deploy/host/deploy.sh "$(cat /opt/elden-path/last-good)"   # roll back to the previous deploy
+```
+
+`deploy.sh` pulls the image first (an unbuilt commit fails without touching the running stack),
+checks out `deploy/` at the same commit, runs `docker compose up --wait`, then calls `/health`
+through Caddy. **Rolling back across a database migration:** first run `alembic downgrade <rev>`
+with the *newer* image (`docker compose run --rm migrate /app/.venv/bin/alembic downgrade <rev>`),
+then deploy the older commit.
+
+**Kill switch** (every question gets "The archive is closed for now"): set `CHAT_ENABLED=false`
+in `/opt/elden-path/.env`, then `deploy/host/deploy.sh <current sha>`. The daily question budget
+(`DAILY_QUESTION_BUDGET`) and per-IP limits work the same way.
+
+## Backups and the restore drill
+
+- `elden-backup.timer` (12:30 UTC): `pg_dump` → `pg/` offsite, 30 days kept (3 on the VM), with
+  the row counts taken at backup time.
+- `elden-prune.timer` (12:45 UTC): deletes anonymous conversations idle > `RETENTION_DAYS` (90).
+- The corpus only changes on re-ingest: after an `upload.py --recreate`, take a new snapshot,
+  update `corpus.json`, upload it under `corpus/`.
+- **Restore drill** — `deploy/host/restore-drill.sh` restores the newest dump and the corpus into
+  scratch copies, checks them against live, prints the recovery time, and deletes the copies.
+
+| Date | Where | Result | Recovery time |
+| --- | --- | --- | --- |
+| 2026-12-01 | local rehearsal (WSL, local directory as offsite) | PASS | 20 s (Postgres 3 s, corpus 15 s) |
+| *pending* | VM, OCI Object Storage | | |
+
+Check timers and the last runs: `systemctl list-timers 'elden-*'`, `journalctl -u elden-backup -n 50`.
+A failed backup only shows there for now (no alert yet).
+
+## First-time setup
+
+Each step prints PASS/FAIL; don't continue past a FAIL.
+
+1. **OCI console** (the VM's compartment):
+   - Security list / NSG of the VM's subnet: ingress TCP 80, TCP 443, UDP 443 from `0.0.0.0/0`.
+   - Bucket `elden-path-backups` (private, standard tier).
+   - Dynamic group `elden-path-vm`, matching rule `instance.id = '<the VM's instance OCID>'`.
+   - Policy (in the bucket's compartment):
+
+     ```text
+     Allow dynamic-group elden-path-vm to read buckets in compartment <compartment> where target.bucket.name = 'elden-path-backups'
+     Allow dynamic-group elden-path-vm to manage objects in compartment <compartment> where target.bucket.name = 'elden-path-backups'
+     ```
+
+     (In an identity domain other than Default, write `dynamic-group '<domain>'/'elden-path-vm'`.)
+2. **DNS** (Hostinger, zone `seifdouida.me`): `A  api.eldenpath  <VM public IP>`, TTL 300.
+   Wait until `nslookup api.eldenpath.seifdouida.me` returns the VM's IP **before** step 5
+   (Caddy needs it to get a certificate).
+3. **GitHub**: after the first image build on `main`, Packages → `elden-path-api` → Package
+   settings → visibility **Public** (packages start private; the VM pulls anonymously). Repo
+   variables `API_URL=https://api.eldenpath.seifdouida.me` and
+   `FRONTEND_URL=https://eldenpath.seifdouida.me` switch the watchers on.
+4. **VM**:
+
+   ```bash
+   sudo mkdir -p /opt/elden-path && sudo chown "$USER": /opt/elden-path
+   git clone https://github.com/Seif-Douida/Elden-Lore.git /opt/elden-path/repo
+   cp /opt/elden-path/repo/deploy/env.example /opt/elden-path/.env && chmod 600 /opt/elden-path/.env
+   # edit .env: POSTGRES_PASSWORD (openssl rand -hex 24), API keys, OCI namespace/region, budget
+   /opt/elden-path/repo/deploy/host/bootstrap.sh --dry-run   # what it would change
+   sudo /opt/elden-path/repo/deploy/host/bootstrap.sh        # swap, host firewall, dirs, timers
+   ```
+
+5. **Deploy**: `deploy/host/deploy.sh <sha>` (empty Qdrant is fine; the warm-up just logs a miss).
+6. **Corpus**: copy the snapshot to the VM (`scp`) and upload it to the bucket under `corpus/`, then
+   `deploy/host/restore-corpus.sh <file>` (checks sha256, points, dimension, a search).
+7. **Check from outside**: `python deploy/checks/canary.py https://api.eldenpath.seifdouida.me`.
+8. **Website**: Vercel → `NEXT_PUBLIC_API_URL=https://api.eldenpath.seifdouida.me` (Production),
+   add the domain `eldenpath.seifdouida.me` (CNAME at Hostinger as Vercel shows), redeploy.
+9. **Backups**: `deploy/host/backup.sh`, then `deploy/host/restore-drill.sh`; record it above.
+10. **Watchers**: run `uptime.yml` and `canary.yml` once by hand (Actions tab).
+
+## Troubleshooting
+
+- **No certificate / `https://api…` unreachable**: DNS must resolve to the VM; port 80 must be
+  open end to end (OCI security list **and** host firewall: `sudo iptables -S INPUT`); then
+  `docker compose -p elden-path logs caddy`. Let's Encrypt rate-limits repeated failures.
+- **API unhealthy**: `docker compose -p elden-path logs --tail 100 api migrate`. A failed `migrate`
+  blocks the API on purpose.
+- **Visitors all share one rate limit**: Caddy's access log must show public client IPs
+  (`docker compose -p elden-path logs caddy | grep remote_ip`).
+- **Backups fail with an auth error**: the dynamic group / policy (step 1), `OCI_NAMESPACE` and
+  `OCI_REGION` in `.env`; rclone runs as a container and reaches OCI's metadata service through the
+  host.
+- **A scheduled workflow stopped running**: GitHub disables scheduled workflows after 60 days
+  without repository activity. The canary re-enables both daily, but if one shows "disabled" in the
+  Actions tab, enable it there.
+- **Memory**: `docker stats --no-stream`. Oracle reclaims Always Free VMs idle for 7 days (CPU,
+  network and memory all under 20%); this stack keeps memory above that line.
+
+## Rehearsing locally
+
+The same files run on Docker Desktop (WSL2): build the image (`docker build -t
+ghcr.io/seif-douida/elden-path-api:sha-abc1234 .`), use an env file with `API_DOMAIN=localhost`, and
+run the host scripts with `ELDEN_ROOT=<dir> ELDEN_REPO=<repo> ELDEN_SKIP_CHECKOUT=1
+ELDEN_LOCAL_IMAGE=1 BACKUP_TARGET_DIR=<dir>`. Stop the dev Qdrant first (`docker compose stop
+qdrant`): both use port 6333.
