@@ -411,7 +411,7 @@ def main() -> None:
         "--delay",
         type=float,
         default=3.0,
-        help="Seconds to sleep between questions (avoids NIM rate limits, default 3)",
+        help="Seconds to sleep between questions (avoids free-tier rate limits, default 3)",
     )
     args = p.parse_args()
 

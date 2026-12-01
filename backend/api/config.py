@@ -46,8 +46,7 @@ class Settings(BaseSettings):
     qdrant_port: int = Field(default=6333, alias="QDRANT_PORT")
     qdrant_collection: str = Field(default="elden_ring", alias="QDRANT_COLLECTION_NAME")
 
-    # ── LLM providers (presence gates each fallback tier) ────────────────────
-    nvidia_api_key: str | None = Field(default=None, alias="NVIDIA_API_KEY")
+    # ── LLM provider (Google; tiers are built in core/llm.py) ────────────────
     google_api_key: str | None = Field(default=None, alias="GOOGLE_API_KEY")
 
     # ── Database (Postgres) ──────────────────────────────────────────────────

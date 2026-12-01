@@ -104,6 +104,12 @@ Each step prints PASS/FAIL; don't continue past a FAIL.
   `docker compose -p elden-path logs caddy`. Let's Encrypt rate-limits repeated failures.
 - **API unhealthy**: `docker compose -p elden-path logs --tail 100 api migrate`. A failed `migrate`
   blocks the API on purpose.
+- **Answers slow or failing**: `curl -s https://api.eldenpath.seifdouida.me/health` →
+  `llm_cooling` lists the models being skipped after a failure, why (`unavailable`, `timeout`,
+  `rate_limited`, `quota_day`) and the seconds left; `docker compose -p elden-path logs api |
+  grep llm.fallback` shows each fallback. To change the model order, set `GEN_TIER_ORDER` /
+  `ROUTER_TIER_ORDER` in `/opt/elden-path/.env` (comma-separated model ids), then
+  `deploy/host/deploy.sh <current sha>`.
 - **Visitors all share one rate limit**: Caddy's access log must show public client IPs
   (`docker compose -p elden-path logs caddy | grep remote_ip`).
 - **Backups fail with an auth error**: the dynamic group / policy (step 1), `OCI_NAMESPACE` and

@@ -1,44 +1,32 @@
 """
 backend/core/llm.py
 
-The LLM layer: one interface, two providers, transparent fallback.
+The LLM layer: Google models only (Gemini + Gemma through the Gemini API), built per role
+and chained by core/fallback.py (failure memory, deadlines, commit on the first word).
 
-    CHAT (generation):  order set by GEN_TIER_ORDER, default:
-        Gemma 4 (26b-a4b)  ──fail──▶  Gemma 4 (31b)  ──fail──▶  NIM
-      primary                         fallback                  cross-provider net
-    ROUTER (structured):  same Gemma-first order, NIM-8B as the cross-provider net.
+    ROUTER Call 1  structured output (JSON mode)   ROUTER_TIER_ORDER, ROUTER_DEADLINE_S per call
+    ROUTER Call 2  pick a numbered candidate       Decisions API first, then the router order
+                                                   (assembled in core/router.py)
+    GENERATION     streamed answer                 GEN_TIER_ORDER, first word in GEN_FIRST_TOKEN_S
 
-Both providers are LangChain BaseChatModels, so .invoke(), .stream(), and
-.with_structured_output() behave identically regardless of which tier answers.
-Downstream code (router, chat chain, summariser) calls one object and never
-needs to know who responded.
-
-Both tier orders are env-driven (GEN_TIER_ORDER / ROUTER_TIER_ORDER) so the primary
-AND fallbacks are config, not code — flip to A/B models without a code change. Both
-default to Gemma-first, with the NIM 8B as the router's cross-provider net (it's fast
-and reliably does structured output).
-
-Resilience is graceful: a tier is only added to the chain if its credentials
-are present. Unconfigured tiers in the order are silently skipped. Fallback
-triggers ONLY on retryable errors (rate limit, server error, timeout, connection)
-— never on a 400/auth error that would fail everywhere.
-
-Two separate NIM models are used:
-  NIM_MODEL        — answer generation (chat). Can be any quality model.
-  NIM_ROUTER_MODEL — routing only. MUST support structured output (JSON schema).
-                     Defaults to meta/llama-3.1-8b-instruct: fast, reliable, and
-                     handles with_structured_output(). Larger NIM free-tier models
-                     (e.g. llama-3.3-70b) time out at 60s. Do NOT set this to a
-                     model that lacks structured output support (e.g.
-                     nemotron-3-ultra-550b-a55b) — those calls hang indefinitely.
+The default orders come from the M3c probe (2026-12-01, dev-docs/M3c-implementation.md):
+the Flash-Lite models answered every call in about 1 s while both Gemma models returned
+503 "high demand" on every call. The orders are env config, so they change without a code
+release. Models are LangChain chat models, so .invoke / .stream / .with_structured_output
+behave the same whichever tier answers.
 
 Env (.env):
-    GOOGLE_API_KEY     enables Gemini/Gemma (the default chat + router primary)
-    NVIDIA_API_KEY     enables NIM (cross-provider fallback net)
-    GEN_TIER_ORDER     chat tier order, default: gemma-4-26b-a4b, gemma-4-31b, nim
-    GEMINI_MODEL       default: gemini-2.5-flash   (only if a bare 'gemini' spec is used)
-    NIM_MODEL          default: nvidia/nemotron-3-ultra-550b-a55b  (chat fallback)
-    NIM_ROUTER_MODEL   default: meta/llama-3.1-8b-instruct            (routing)
+    GOOGLE_API_KEY         required
+    GEN_TIER_ORDER         comma list of model ids (a "gemini:" prefix is tolerated)
+    ROUTER_TIER_ORDER      idem
+    DECISION_MODEL         Call 2 on the Decisions API (default gemini-decision-1; empty = off)
+    ROUTER_DEADLINE_S      per router LLM call (default 2.5)
+    DECISION_DEADLINE_S    per Decisions call (default 1.5)
+    GEN_FIRST_TOKEN_S      first word of an answer (default 3.0)
+    LLM_CLIENT_TIMEOUT_S   SDK timeout: bounds abandoned calls and mid-answer stalls (default 20)
+    LLM_COOLDOWN_S         how long a failing model is skipped (default 60)
+    GEMINI_MAX_RETRIES     SDK attempts per call INCLUDING the first (default 1 = no SDK
+                           retry: the tier chain is the retry)
 """
 
 from __future__ import annotations
@@ -49,170 +37,99 @@ import os
 
 from dotenv import load_dotenv
 
+from core.fallback import FallbackChain, ProviderRateLimitError, Tier
+
 load_dotenv()
 
-# The google-genai SDK logs at INFO on every call: an "AFC is enabled …" line
-# (automatic function calling — irrelevant to us) plus one line per internal retry.
-# On a flaky free-tier endpoint that's a wall of noise. Quiet to WARNING so real
-# problems still surface (our own api.conversations 'chat.done' log carries timings).
+# The google-genai SDK logs at INFO on every call ("AFC is enabled …" plus one line per
+# internal retry). Quiet to WARNING so real problems still surface.
 for _noisy in ("google_genai.models", "google_genai._api_client"):
     logging.getLogger(_noisy).setLevel(logging.WARNING)
 
+log = logging.getLogger("core.llm")
+
+__all__ = [
+    "ProviderRateLimitError",
+    "configured_tiers",
+    "get_chat_llm",
+    "get_structured_llm",
+    "thinking_kwargs",
+]
+
 # ── Configuration ─────────────────────────────────────────────────────────────
 
-NVIDIA_API_KEY = os.getenv("NVIDIA_API_KEY") or None
+
+def _env_float(name: str, default: float) -> float:
+    raw = os.getenv(name)
+    return float(raw) if raw not in (None, "") else default
+
+
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY") or None
+DECISION_MODEL = os.getenv("DECISION_MODEL", "gemini-decision-1").strip()
+ROUTER_DEADLINE_S = _env_float("ROUTER_DEADLINE_S", 2.5)
+DECISION_DEADLINE_S = _env_float("DECISION_DEADLINE_S", 1.5)
+GEN_FIRST_TOKEN_S = _env_float("GEN_FIRST_TOKEN_S", 3.0)
+LLM_CLIENT_TIMEOUT_S = _env_float("LLM_CLIENT_TIMEOUT_S", 20.0)
+LLM_COOLDOWN_S = _env_float("LLM_COOLDOWN_S", 60.0)
+GEMINI_MAX_RETRIES = int(os.getenv("GEMINI_MAX_RETRIES", "1"))
 
-NIM_MODEL = os.getenv("NIM_MODEL", "nvidia/nemotron-3-ultra-550b-a55b")
-NIM_ROUTER_MODEL = os.getenv("NIM_ROUTER_MODEL", "meta/llama-3.1-8b-instruct")
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
-
-# Per-tier retry budget for the Google SDK. The default is 6, which — with
-# exponential backoff — means a couple of transient 500s can burn 15-25s hammering
-# ONE endpoint before our own tier-fallback (→ 31b → NIM) ever engages. Keep it low
-# so a flaky endpoint fails over FAST; the multi-tier chain is the real resilience.
-GEMINI_MAX_RETRIES = int(os.getenv("GEMINI_MAX_RETRIES", "2"))
-
-# Tier orders are lists of "provider:model" specs (primary first), env-driven so
-# the primary AND fallbacks are config, not code. A bare "provider" uses that
-# provider's default model. Providers: gemini (Google, incl. Gemma), nim (NVIDIA).
-# Unconfigured tiers (missing creds) are skipped at assembly.
-#   e.g. GEN_TIER_ORDER=gemini:gemma-4-31b-it,gemini:gemma-4-26b-a4b-it,nim
-#
-# Default = Gemma 4 (1500 RPD on the free tier vs 20 RPD for Gemini Flash), which
-# also drives the router via JSON-mode structured output. NIM nemotron is a
-# cross-provider chat fallback.
-# Both chat and router use gemma-4-26b-a4b-it PRIMARY: it's the MoE (active-4B)
-# variant — ~1s ttft vs ~7s for the 31B dense model (measured), with comparable
-# answer quality for context-grounded RAG. With thinking disabled (see _build_gemini)
-# it's fast and direct. 31B is a slower fallback; NIM is the cross-provider safety net.
-_DEFAULT_GEN_ORDER = ["gemini:gemma-4-26b-a4b-it", "gemini:gemma-4-31b-it", "nim"]
-# Router needs structured output (Gemma via JSON mode, NIM-8B via function-calling —
-# handled per-tier in get_structured_llm).
 _DEFAULT_ROUTER_ORDER = [
-    "gemini:gemma-4-26b-a4b-it",
-    "gemini:gemma-4-31b-it",
-    "nim:meta/llama-3.1-8b-instruct",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-2.5-flash-lite",
+    "gemma-4-26b-a4b-it",
+    "gemma-4-31b-it",
+]
+_DEFAULT_GEN_ORDER = [
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-2.5-flash-lite",
+    "gemini-2.5-flash",
+    "gemma-4-26b-a4b-it",
+    "gemma-4-31b-it",
 ]
 
 
-def _parse_order(raw: str | None, default: list[str]) -> list[str]:
-    if not raw:
-        return list(default)
-    specs = [x.strip() for x in raw.split(",") if x.strip()]
-    return specs or list(default)
-
-
-def _parse_spec(spec: str) -> tuple[str, str | None]:
-    """'gemini:gemma-4-31b-it' → ('gemini', 'gemma-4-31b-it'); 'nim' → ('nim', None).
-    Split on the FIRST colon only, so a model tag with its own colon survives."""
+def _parse_spec(spec: str) -> str | None:
+    """'gemini:gemma-4-31b-it' or 'gemma-4-31b-it' → 'gemma-4-31b-it'. Anything that is not
+    a Google model ('nim', 'ollama:…', a typo) → None, with a warning."""
     spec = spec.strip()
-    if ":" in spec:
-        provider, model = spec.split(":", 1)
-        return provider.strip().lower(), model.strip()
-    return spec.lower(), None
+    provider, _, model = spec.rpartition(":") if ":" in spec else ("gemini", "", spec)
+    model = model.strip()
+    if provider.strip().lower() == "gemini" and model.startswith(("gemini-", "gemma-")):
+        return model
+    log.warning("ignoring LLM tier %r: only Google models (gemini-*/gemma-*) are supported", spec)
+    return None
+
+
+def _parse_order(raw: str | None, default: list[str]) -> list[str]:
+    specs = [x for x in (raw or "").split(",") if x.strip()]
+    models = [m for m in (_parse_spec(s) for s in specs) if m]
+    return models or list(default)
 
 
 GEN_TIER_ORDER = _parse_order(os.getenv("GEN_TIER_ORDER"), _DEFAULT_GEN_ORDER)
 ROUTER_TIER_ORDER = _parse_order(os.getenv("ROUTER_TIER_ORDER"), _DEFAULT_ROUTER_ORDER)
 
 
-# ── Retryable exceptions ──────────────────────────────────────────────────────
-# Only these trigger a fallback to the next tier. A 400/auth/validation error is
-# deterministic — it would fail on every provider — so we let it raise instead of
-# wasting time hopping tiers.
+# ── Gemini / Gemma models ─────────────────────────────────────────────────────
 
 
-class ProviderRateLimitError(Exception):
-    """A provider answered 429 / quota exhausted. Retryable on the NEXT tier.
-
-    langchain-google-genai (4.x) re-raises EVERY Gemini 4xx — 429 included — as
-    ChatGoogleGenerativeAIError, so by class alone a quota-exhausted Gemma looks
-    exactly like a 400. LangChain's fallbacks match exceptions by class
-    (`except exceptions_to_handle`), so the Gemini tier re-raises 429s as this
-    dedicated class (see _gemini_chat_class) and only this class is retryable.
-    """
-
-
-def _is_rate_limit(exc: BaseException) -> bool:
-    """True if the wrapped provider error (the __cause__) carries HTTP 429."""
-    cause = exc.__cause__ or exc.__context__
-    return getattr(cause, "code", None) == 429
+def thinking_kwargs(model: str) -> dict:
+    """Per-family 'thinking' setting (measured 2026-12-01). We answer from retrieved context,
+    so hidden reasoning is pure latency:
+    - gemini-2.5-*: rejects thinking_level (400); thinking_budget=0 turns thinking off.
+    - Gemini 3+ / Gemma 4: thinking_level='minimal' = no thought tokens (Gemma 4 otherwise
+      thinks 10–30 s before its first word; thinking_budget=0 is unsupported there).
+    - gemini-4-hydrogen: rejects 'minimal'; 'low' is its floor (still ~400 thought tokens)."""
+    if model.startswith("gemini-2.5"):
+        return {"thinking_budget": 0}
+    if model in _THINKING_LOW_FLOOR:
+        return {"thinking_level": "low"}
+    return {"thinking_level": "minimal"}
 
 
-def _retryable_exceptions() -> tuple[type[BaseException], ...]:
-    excs: list[type[BaseException]] = [
-        ConnectionError,
-        TimeoutError,
-        ProviderRateLimitError,
-    ]
-    # requests library (used by the NIM/langchain-nvidia-ai-endpoints client)
-    try:
-        import requests.exceptions as req_exc
-
-        excs += [
-            req_exc.Timeout,
-            req_exc.ReadTimeout,
-            req_exc.ConnectionError,
-            req_exc.ConnectTimeout,
-        ]
-    except Exception:
-        pass
-    # httpx errors (used by most providers under the hood)
-    try:
-        import httpx
-
-        excs += [httpx.TimeoutException, httpx.ConnectError, httpx.RemoteProtocolError]
-    except Exception:
-        pass
-    # OpenAI-style errors surfaced by the NIM integration
-    try:
-        from openai import APIConnectionError, APITimeoutError, InternalServerError, RateLimitError
-
-        excs += [RateLimitError, APITimeoutError, APIConnectionError, InternalServerError]
-    except Exception:
-        pass
-    # Google API errors (legacy google.api_core path — embeddings/older clients)
-    try:
-        from google.api_core.exceptions import (
-            DeadlineExceeded,
-            ResourceExhausted,
-            ServiceUnavailable,
-        )
-        from google.api_core.exceptions import (
-            InternalServerError as GISE,
-        )
-
-        excs += [ResourceExhausted, ServiceUnavailable, DeadlineExceeded, GISE]
-    except Exception:
-        pass
-    # New google-genai SDK (used by current langchain-google-genai). Its errors do
-    # NOT subclass google.api_core. Only ServerError (5xx) is retryable: its base,
-    # APIError, also covers ClientError (400/401/403...), which must NOT fall back.
-    # Gemini 429s arrive as ProviderRateLimitError (above), via _gemini_chat_class.
-    try:
-        from google.genai.errors import ServerError as GenAIServerError
-
-        excs += [GenAIServerError]
-    except Exception:
-        pass
-    return tuple(excs)
-
-
-# ── Tier builders (each returns a model or None if unconfigured) ───────────────
-
-
-def _build_nim(temperature: float, model: str | None = None):
-    if not NVIDIA_API_KEY:
-        return None
-    from langchain_nvidia_ai_endpoints import ChatNVIDIA
-
-    return ChatNVIDIA(
-        model=model or NIM_MODEL,
-        api_key=NVIDIA_API_KEY,
-        temperature=temperature,
-        max_tokens=1024,
-    )
+_THINKING_LOW_FLOOR = {"gemini-4-hydrogen"}
 
 
 def _gemini_safety():
@@ -230,11 +147,21 @@ def _gemini_safety():
     }
 
 
+def _is_rate_limit(exc: BaseException) -> bool:
+    """True if the wrapped provider error (the __cause__) carries HTTP 429."""
+    cause = exc.__cause__ or exc.__context__
+    return getattr(cause, "code", None) == 429
+
+
 @functools.lru_cache(maxsize=1)
 def _gemini_chat_class():
-    """ChatGoogleGenerativeAI that re-raises 429s as ProviderRateLimitError, so a
-    quota-exhausted tier falls back while 400/auth errors still raise. Built lazily
-    (and once) to keep `import core.llm` cheap."""
+    """ChatGoogleGenerativeAI that re-raises 429s as ProviderRateLimitError.
+
+    langchain-google-genai (4.x) re-raises EVERY Gemini 4xx — 429 included — as
+    ChatGoogleGenerativeAIError, so by class alone a quota-exhausted model looks exactly
+    like a 400. A 429 must fall back; a 400 must not (LOCKED). The quota id (per day vs per
+    minute) stays reachable through __cause__ for core/fallback.py. Built lazily (and once)
+    to keep `import core.llm` cheap."""
     from langchain_google_genai import ChatGoogleGenerativeAI
     from langchain_google_genai.chat_models import ChatGoogleGenerativeAIError
 
@@ -275,125 +202,59 @@ def _gemini_chat_class():
     return FallbackAwareGemini
 
 
-def _build_gemini(temperature: float, model: str | None = None):
+def _build_gemini(temperature: float, model: str):
     if not GOOGLE_API_KEY:
         return None
     return _gemini_chat_class()(
-        model=model or GEMINI_MODEL,
+        model=model,
         google_api_key=GOOGLE_API_KEY,
         temperature=temperature,
         safety_settings=_gemini_safety(),
-        max_retries=GEMINI_MAX_RETRIES,  # fail over to the next tier fast (see above)
-        # Gemma 4 is a REASONING model — by default it streams a long hidden
-        # 'thinking' block before the answer (10-30s of invisible latency, which
-        # looked like hangs). thinking_level='minimal' produces zero thought
-        # tokens (thinking_budget=0 is unsupported; includeThoughts=false is a
-        # silent no-op on Gemma 4). We answer from retrieved context, so no
-        # chain-of-thought is needed.
-        thinking_level="minimal",
+        max_retries=GEMINI_MAX_RETRIES,
+        timeout=LLM_CLIENT_TIMEOUT_S,
+        **thinking_kwargs(model),
     )
-
-
-def _build_tier(provider: str, temperature: float, model: str | None = None):
-    """Build one tier from a (provider, model) spec, or None if creds absent."""
-    if provider == "nim":
-        return _build_nim(temperature, model=model)
-    if provider == "gemini":
-        return _build_gemini(temperature, model=model)
-    return None
-
-
-def _structured_method(provider: str) -> str | None:
-    """How to coerce structured output per provider. Gemma/Gemini support JSON mode
-    (response_schema) but NOT function-calling; NIM does function-calling (langchain's
-    default → None). Using the wrong one hard-fails (Gemma → 'Invalid json output')."""
-    return "json_mode" if provider == "gemini" else None
-
-
-def _build_from_order(order: list[str], temperature: float):
-    """Build (provider, model) pairs + their live models for an order, skipping
-    unconfigured tiers. Returns list of (provider, model, llm)."""
-    out = []
-    for spec in order:
-        provider, model = _parse_spec(spec)
-        llm = _build_tier(provider, temperature, model=model)
-        if llm is not None:
-            out.append((provider, model, llm))
-    return out
-
-
-def _chain(runnables: list):
-    """First runnable is primary; the rest are ordered fallbacks (retryable only)."""
-    if not runnables:
-        raise RuntimeError(
-            "No LLM provider configured. Set GOOGLE_API_KEY and/or NVIDIA_API_KEY "
-            "in your .env, and a valid tier order."
-        )
-    primary, fallbacks = runnables[0], runnables[1:]
-    if not fallbacks:
-        return primary
-    return primary.with_fallbacks(tuple(fallbacks), exceptions_to_handle=_retryable_exceptions())
 
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
 
-def get_chat_llm(temperature: float = 0.7):
-    """General chat / streaming model (chat endpoint, summariser). Plain (no
-    structured output). Tier order from GEN_TIER_ORDER."""
-    tiers = _build_from_order(GEN_TIER_ORDER, temperature)
-    return _chain([llm for _p, _m, llm in tiers])
+def get_chat_llm(temperature: float = 0.7) -> FallbackChain:
+    """Streaming answer model (GEN_TIER_ORDER). `.stream(messages, trace=)` commits to the
+    first tier that produces a word within GEN_FIRST_TOKEN_S; `.invoke` also works."""
+    tiers = [
+        Tier(name=m, target=llm)
+        for m in GEN_TIER_ORDER
+        if (llm := _build_gemini(temperature, m)) is not None
+    ]
+    return FallbackChain(
+        tiers, label="generation", first_token_s=GEN_FIRST_TOKEN_S, cooldown_s=LLM_COOLDOWN_S
+    )
 
 
 def get_structured_llm(schema, temperature: float = 0.0, order: list[str] | None = None):
-    """
-    Structured-output chain for the router (Call 1 / Call 2). Wraps EACH tier with
-    the right method for its provider — JSON mode for Gemini/Gemma, function-calling
-    (langchain default) for NIM — THEN chains them as fallbacks. This is why a
-    mixed Gemma→NIM router works: each tier is coerced the way it supports.
-    """
-    tiers = _build_from_order(order or ROUTER_TIER_ORDER, temperature)
-    wrapped = []
-    for provider, model, llm in tiers:
-        method = _structured_method(provider)
-        # NIM's with_structured_output eagerly fetches /v1/models to validate the
-        # model — a NETWORK call at build time. If NVIDIA is unreachable (offline,
-        # DNS, outage) that must NOT crash startup: skip the tier, keep the others.
-        try:
-            wrapped.append(
-                llm.with_structured_output(schema, method=method)
-                if method
-                else llm.with_structured_output(schema)
-            )
-        except Exception as e:  # noqa: BLE001
-            import logging
-
-            logging.getLogger("core.llm").warning(
-                "structured tier %s:%s unavailable at build (%s) — skipping",
-                provider,
-                model,
-                type(e).__name__,
-            )
-    return _chain(wrapped)
-
-
-def _labels_for(order: list[str]) -> list[str]:
-    """Configured tiers in an order as 'provider:model' labels (skips missing creds)."""
-    out = []
-    for spec in order:
-        provider, model = _parse_spec(spec)
-        if provider == "gemini" and GOOGLE_API_KEY:
-            out.append(f"gemini:{model or GEMINI_MODEL}")
-        elif provider == "nim" and NVIDIA_API_KEY:
-            out.append(f"nim:{model or NIM_MODEL}")
-    return out
+    """Structured-output chain for the router (JSON mode: Gemma has no function calling,
+    and the wrong method hard-fails with 'Invalid json output')."""
+    tiers = [
+        Tier(
+            name=m,
+            target=llm.with_structured_output(schema, method="json_mode"),
+            deadline_s=ROUTER_DEADLINE_S,
+        )
+        for m in (order or ROUTER_TIER_ORDER)
+        if (llm := _build_gemini(temperature, m)) is not None
+    ]
+    return FallbackChain(tiers, label=f"router.{schema.__name__}", cooldown_s=LLM_COOLDOWN_S)
 
 
 def configured_tiers() -> list[str]:
-    """Active tiers in effective order — chat chain first, then router.
-    Handy for a /health check."""
-    out = _labels_for(GEN_TIER_ORDER)
-    out += [f"router:{lbl}" for lbl in _labels_for(ROUTER_TIER_ORDER)]
+    """Active tiers in order, per role (for /health and run manifests)."""
+    if not GOOGLE_API_KEY:
+        return []
+    out = [f"gen:{m}" for m in GEN_TIER_ORDER]
+    out += [f"router:{m}" for m in ROUTER_TIER_ORDER]
+    if DECISION_MODEL:
+        out.append(f"call2:{DECISION_MODEL}")
     return out
 
 
@@ -401,41 +262,16 @@ def configured_tiers() -> list[str]:
 
 
 def _smoke_test(prompt: str) -> None:
-    from rich.console import Console
-
-    console = Console()
-
-    tiers = configured_tiers()
-    console.print(f"[bold]Configured tiers:[/bold] {tiers or '[red]none[/red]'}")
-    if not tiers:
-        console.print("[red]Set NVIDIA_API_KEY in .env to test.[/red]")
+    print("Configured tiers:", configured_tiers() or "none (set GOOGLE_API_KEY)")
+    if not GOOGLE_API_KEY:
         return
-
-    console.print(f"[dim]Prompt: {prompt}[/dim]\n")
-    llm = get_chat_llm()
-
-    console.print("[bold cyan]Streaming response:[/bold cyan]")
-    got = False
-    for chunk in llm.stream(prompt):
-        text = getattr(chunk, "content", "")
-        if text:
-            got = True
-            console.print(text, end="")
-    console.print()
-    if not got:
-        console.print("[yellow]No tokens streamed — check the model/key.[/yellow]")
+    trace: dict = {}
+    for chunk in get_chat_llm().stream(prompt, trace=trace):
+        print(getattr(chunk, "content", ""), end="", flush=True)
+    print(f"\n[answered by {trace.get('model')}; failures={trace.get('failures')}]")
 
 
 if __name__ == "__main__":
-    import argparse
+    import sys
 
-    parser = argparse.ArgumentParser(description="Smoke-test the LLM layer")
-    parser.add_argument(
-        "prompt", nargs="*", default=["Say hello as a wise Elden Ring sage in one sentence."]
-    )
-    args = parser.parse_args()
-    _smoke_test(
-        " ".join(args.prompt)
-        if args.prompt
-        else "Say hello as a wise Elden Ring sage in one sentence."
-    )
+    _smoke_test(" ".join(sys.argv[1:]) or "Say hello as a wise Elden Ring sage in one sentence.")

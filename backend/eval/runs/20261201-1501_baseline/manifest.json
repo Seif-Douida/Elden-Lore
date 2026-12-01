@@ -1,0 +1,48 @@
+{
+ "run_id": "20261201-1501_baseline",
+ "label": "baseline",
+ "harness_version": 1,
+ "started_at": "2026-12-01T15:01:28+00:00",
+ "question_set": {
+  "path": "v1.json",
+  "name": "v1",
+  "sha256": "59a4aac9432265a87bc13ce15165cda593fd876dfe7921336674e3c27b51df49",
+  "n": 67,
+  "subset": null
+ },
+ "settings": {
+  "k": 8,
+  "pace_s": 30
+ },
+ "git": {
+  "sha": "167082e0822de120f6dafbd0a9cd5a4fd0c32087",
+  "branch": "feat/m3c-llm-resilience",
+  "system_dirty": false,
+  "dirty_paths": []
+ },
+ "corpus": {
+  "collection": "elden_ring",
+  "points": 39473,
+  "published_snapshot_sha256": "818cba92328f9e5af430e54447e2c385e4383637a8eb839a7c990c81d9122f45"
+ },
+ "embedder": {
+  "model": "BAAI/bge-base-en-v1.5",
+  "revision": "a5beb1e3e68b9ab74eb54cfd186867f64f240e1a"
+ },
+ "llm": {
+  "tiers": [
+   "gemini:gemma-4-26b-a4b-it",
+   "gemini:gemma-4-31b-it",
+   "nim:nvidia/nemotron-3-ultra-550b-a55b",
+   "router:gemini:gemma-4-26b-a4b-it",
+   "router:gemini:gemma-4-31b-it",
+   "router:nim:meta/llama-3.1-8b-instruct"
+  ]
+ },
+ "machine": {
+  "platform": "Windows-10-10.0.19045-SP0",
+  "python": "3.12.12"
+ },
+ "finished_at": "2026-12-01T16:06:16+00:00",
+ "duration_s": 3888
+}

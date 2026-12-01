@@ -29,9 +29,9 @@ Ask it *"How do I access the DLC?"*, *"What is the heaviest armor set?"*, *"Give
 Question
    │
    ▼
-┌─────────────┐   Gemma (structured JSON): intent · entities · query rewrite
-│   Router    │   · relational facets · tone. Two calls: extract/route, then an
-└─────────────┘   INDEX-BASED entity disambiguation (picks a numbered candidate).
+┌─────────────┐   Gemini Flash-Lite (structured JSON): intent · entities · query
+│   Router    │   rewrite · relational facets · tone. Then an INDEX-BASED entity
+└─────────────┘   disambiguation on Google's Decisions API (picks a numbered candidate).
    │
    ▼
 ┌─────────────┐   Fuzzy + phonetic (Metaphone) match against a wiki gazetteer,
@@ -45,7 +45,7 @@ Question
    │              For relational/enumeration/superlative queries, a precise
    │              roster is built from Qdrant metadata (counts, lists, rankings).
    ▼
-┌─────────────┐   Gemma streams the answer grounded ONLY in retrieved context,
+┌─────────────┐   Gemini streams the answer grounded ONLY in retrieved context,
 │  Generator  │   in the chosen tone. Sources + images assembled from metadata.
 └─────────────┘
 ```
@@ -66,7 +66,7 @@ Question
 | **Frontend** | Next.js 16 · React 19 · TypeScript · Tailwind CSS 4 · TanStack Query |
 | **Vector DB** | Qdrant (768-dim, cosine; HNSW + payload indexes) |
 | **Embeddings** | `BAAI/bge-base-en-v1.5` (768-dim), query-prefixed · corpus embedded with sentence-transformers on GPU · queries embedded with **ONNX Runtime** (no torch in the server), parity-tested against the torch vectors |
-| **LLM** | Google **Gemma 4** (primary) with NVIDIA NIM cross-provider fallback |
+| **LLM** | Google **Gemini Flash-Lite** first, then other Gemini and Gemma 4 models (free tier); **Gemini Decision 1** for entity disambiguation |
 | **Persistence** | Postgres (conversation history + the daily question budget) |
 | **Deploy** | Frontend → Vercel · Backend, Qdrant and Postgres → one Oracle Cloud VM (arm64) behind Caddy, from CI-built images; backups, restore drill, uptime + canary checks — see the [operations runbook](deploy/README.md) (migration in progress) |
 | **Corpus** | Fextralife Elden Ring wiki (base game + Shadow of the Erdtree) — ~39k chunks |
@@ -74,19 +74,27 @@ Question
 ### The LLM tier chain
 
 ```
-Gemma 4 (gemma-4-26b-a4b-it)  ──▶  Gemma 4 (31b)  ──▶  NVIDIA NIM (nemotron)
-  primary · MoE active-4B,          slower dense         cross-provider net
-  ~1s to first token                fallback
+answers:  gemini-3.5-flash-lite ─▶ 3.1-flash-lite ─▶ 2.5-flash-lite ─▶ 2.5-flash ─▶ gemma-4-26b ─▶ gemma-4-31b
+router:   gemini-3.5-flash-lite ─▶ 3.1-flash-lite ─▶ 2.5-flash-lite ─▶ gemma-4-26b ─▶ gemma-4-31b
+pick:     gemini-decision-1 ─▶ the router chain
 ```
 
-- The **primary is Gemma 4 26b-a4b** (Mixture-of-Experts, ~4B active params) via **Google AI Studio's free tier** —  generous (1,500 requests/day). 
-- The **router** uses the same Gemma-first order with structured JSON output (temperature 0).
+- All tiers are Google models on **AI Studio's free tier**. The order comes from a probe of
+  every free model through the app's own code: on 2026-12-01 the Flash-Lite models answered
+  every call in about 1 s while both Gemma 4 models returned "high demand" on every call.
+- A model that fails is **skipped for a while** instead of being retried on every request:
+  a minute after "high demand" or a timeout, until midnight Pacific when its daily quota is
+  used up. Each call has a deadline, and an answer only switches model before its first word.
+- **Gemini Decision 1** picks which wiki entity a name means (a numbered choice, ~0.3 s,
+  half the time of an LLM call); the router LLMs take over if it fails.
+- Orders and deadlines are environment settings (`GEN_TIER_ORDER`, `ROUTER_TIER_ORDER`,
+  `ROUTER_DEADLINE_S`, `GEN_FIRST_TOKEN_S`…; see `.env.example`).
 
 ---
 
 ## Run it locally
 
-You need **[uv](https://docs.astral.sh/uv/)** (Python), **Node 20+**, **Docker** (for Qdrant + Postgres), and a **free [Google AI Studio API key](https://aistudio.google.com/apikey)** (for Gemma). An NVIDIA NIM key is optional (fallback only).
+You need **[uv](https://docs.astral.sh/uv/)** (Python), **Node 20+**, **Docker** (for Qdrant + Postgres), and a **free [Google AI Studio API key](https://aistudio.google.com/apikey)** (for Gemini and Gemma).
 
 ### 1. Clone & configure
 
@@ -170,5 +178,5 @@ frontend/
 ## Notes
 
 - Corpus content belongs to the Fextralife Elden Ring wiki and its contributors; this project is a non-commercial fan/portfolio project. *Elden Ring* is © FromSoftware / Bandai Namco.
-- Built as a portfolio project to explore production-grade RAG: structured routing, phonetic entity resolution, facet-based relational retrieval, and multi-provider LLM fallback.
+- Built as a portfolio project to explore production-grade RAG: structured routing, phonetic entity resolution, facet-based relational retrieval, and tiered LLM fallback with failure memory.
 </content>

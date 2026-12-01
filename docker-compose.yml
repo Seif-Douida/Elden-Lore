@@ -1,5 +1,5 @@
 # docker-compose.yml
-# Local development: Qdrant + Postgres (LLMs are hosted — Gemma via Google, NIM via NVIDIA)
+# Local development: Qdrant + Postgres (LLMs are hosted — Gemini and Gemma via Google)
 #   docker compose up -d            start both (stop with `docker compose stop`)
 #   cd backend; uv run alembic upgrade head   create/upgrade the schema
 

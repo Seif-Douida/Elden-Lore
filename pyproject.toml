@@ -24,7 +24,6 @@ dependencies = [
 
     # --- LLMs + routing ---
     "langchain-google-genai>=2.0",
-    "langchain-nvidia-ai-endpoints>=0.3",
     "rapidfuzz>=3.10",
     "jellyfish>=1.1",
 

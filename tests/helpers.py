@@ -77,7 +77,7 @@ class FakeStructuredLLM:
         self._fn = fn
         self.calls: list[list] = []
 
-    def invoke(self, messages: list) -> Any:
+    def invoke(self, messages: list, **_: Any) -> Any:  # accepts trace= like FallbackChain
         self.calls.append(messages)
         if self._fn is not None:
             return self._fn(messages)
