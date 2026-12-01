@@ -3,13 +3,15 @@ name: Image
 # The API image for the Oracle A1 VM (arm64). Built on GitHub's ARM runner (free
 # for public repos), smoke-tested offline, and on main pushed to GHCR as
 # sha-<7> (what deploy/host/deploy.sh pulls) and main. PRs build + test only.
+# deploy/** is in the paths so every main commit that changes what deploy.sh runs
+# has an image of its own (a cached rebuild, same content).
 
 on:
   push:
     branches: [main]
-    paths: [backend/**, Dockerfile, .dockerignore, pyproject.toml, uv.lock, .github/workflows/image.yml]
+    paths: [backend/**, deploy/**, Dockerfile, .dockerignore, pyproject.toml, uv.lock, .github/workflows/image.yml]
   pull_request:
-    paths: [backend/**, Dockerfile, .dockerignore, pyproject.toml, uv.lock, .github/workflows/image.yml]
+    paths: [backend/**, deploy/**, Dockerfile, .dockerignore, pyproject.toml, uv.lock, .github/workflows/image.yml]
   workflow_dispatch:
 
 concurrency:

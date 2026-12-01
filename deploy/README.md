@@ -60,7 +60,8 @@ Each step prints PASS/FAIL; don't continue past a FAIL.
 
 1. **OCI console** (the VM's compartment):
    - Security list / NSG of the VM's subnet: ingress TCP 80, TCP 443, UDP 443 from `0.0.0.0/0`.
-   - Bucket `elden-path-backups` (private, standard tier).
+   - Bucket `elden-path-backups` (private, standard tier, in the VM's region); note the
+     **Namespace** on its page for `.env`.
    - Dynamic group `elden-path-vm`, matching rule `instance.id = '<the VM's instance OCID>'`.
    - Policy (in the bucket's compartment):
 
@@ -69,33 +70,54 @@ Each step prints PASS/FAIL; don't continue past a FAIL.
      Allow dynamic-group elden-path-vm to manage objects in compartment <compartment> where target.bucket.name = 'elden-path-backups'
      ```
 
-     (In an identity domain other than Default, write `dynamic-group '<domain>'/'elden-path-vm'`.)
+     If the bucket is in the root compartment, write `in tenancy` instead of
+     `in compartment <compartment>`. (In an identity domain other than Default, write
+     `dynamic-group '<domain>'/'elden-path-vm'`.)
 2. **DNS** (Hostinger, zone `seifdouida.me`): `A  api.eldenpath  <VM public IP>`, TTL 300.
    Wait until `nslookup api.eldenpath.seifdouida.me` returns the VM's IP **before** step 5
    (Caddy needs it to get a certificate).
 3. **GitHub**: after the first image build on `main`, Packages → `elden-path-api` → Package
-   settings → visibility **Public** (packages start private; the VM pulls anonymously). Repo
-   variables `API_URL=https://api.eldenpath.seifdouida.me` and
-   `FRONTEND_URL=https://eldenpath.seifdouida.me` switch the watchers on.
+   settings → visibility **Public** (packages start private; the VM pulls anonymously). The
+   repo variables that switch the watchers on come last (step 10): set earlier, the uptime
+   check opens an issue every 15 minutes while the API isn't up yet.
 4. **VM**:
 
    ```bash
    sudo mkdir -p /opt/elden-path && sudo chown "$USER": /opt/elden-path
    git clone https://github.com/Seif-Douida/Elden-Lore.git /opt/elden-path/repo
    cp /opt/elden-path/repo/deploy/env.example /opt/elden-path/.env && chmod 600 /opt/elden-path/.env
-   # edit .env: POSTGRES_PASSWORD (openssl rand -hex 24), API keys, OCI namespace/region, budget
-   /opt/elden-path/repo/deploy/host/bootstrap.sh --dry-run   # what it would change
-   sudo /opt/elden-path/repo/deploy/host/bootstrap.sh        # swap, host firewall, dirs, timers
+   cd /opt/elden-path
+   sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 24)/" .env
+   read -rsp 'GOOGLE_API_KEY (hidden): ' K; echo; sed -i "s|^GOOGLE_API_KEY=.*|GOOGLE_API_KEY=$K|" .env; unset K
+   sed -i "s/^OCI_REGION=.*/OCI_REGION=$(curl -fsS -H 'Authorization: Bearer Oracle' http://169.254.169.254/opc/v2/instance/canonicalRegionName)/" .env
+   sed -i "s/^OCI_NAMESPACE=.*/OCI_NAMESPACE=<namespace from the bucket page>/" .env
+   sudo /opt/elden-path/repo/deploy/host/bootstrap.sh --dry-run   # what it would change
+   sudo /opt/elden-path/repo/deploy/host/bootstrap.sh             # swap, host firewall, dirs, timers
+   ```
+
+   The secrets never appear on screen or in the shell history. To check `.env` without
+   printing them (48 characters for the password):
+
+   ```bash
+   for k in POSTGRES_PASSWORD GOOGLE_API_KEY; do v=$(grep -E "^$k=" .env | cut -d= -f2- | sed 's/ *#.*//'); echo "$k: ${#v} chars"; done
    ```
 
 5. **Deploy**: `deploy/host/deploy.sh <sha>` (empty Qdrant is fine; the warm-up just logs a miss).
-6. **Corpus**: copy the snapshot to the VM (`scp`) and upload it to the bucket under `corpus/`, then
-   `deploy/host/restore-corpus.sh <file>` (checks sha256, points, dimension, a search).
+6. **Corpus**: copy the snapshot to `/opt/elden-path/backups/` (`scp`; on a slow uplink an
+   interrupted copy resumes with `sftp` → `reput <local> <remote>`), then
+   `deploy/host/restore-corpus.sh /opt/elden-path/backups/<file>` (checks sha256, points,
+   dimension, a search), then copy it to the bucket, where the restore drill finds it:
+
+   ```bash
+   bash -c 'source /opt/elden-path/repo/deploy/host/lib.sh; rclone copy "/backups/<file>" "$(remote)/corpus/" && rclone lsf "$(remote)/corpus/"'
+   ```
 7. **Check from outside**: `python deploy/checks/canary.py https://api.eldenpath.seifdouida.me`.
 8. **Website**: Vercel → `NEXT_PUBLIC_API_URL=https://api.eldenpath.seifdouida.me` (Production),
    add the domain `eldenpath.seifdouida.me` (CNAME at Hostinger as Vercel shows), redeploy.
 9. **Backups**: `deploy/host/backup.sh`, then `deploy/host/restore-drill.sh`; record it above.
-10. **Watchers**: run `uptime.yml` and `canary.yml` once by hand (Actions tab).
+10. **Watchers**: repo variables `API_URL=https://api.eldenpath.seifdouida.me` and
+    `FRONTEND_URL=https://eldenpath.seifdouida.me` (Settings → Secrets and variables → Actions →
+    Variables), then run `uptime.yml` and `canary.yml` once by hand (Actions tab).
 
 ## Troubleshooting
 
@@ -114,7 +136,9 @@ Each step prints PASS/FAIL; don't continue past a FAIL.
   (`docker compose -p elden-path logs caddy | grep remote_ip`).
 - **Backups fail with an auth error**: the dynamic group / policy (step 1), `OCI_NAMESPACE` and
   `OCI_REGION` in `.env`; rclone runs as a container and reaches OCI's metadata service through the
-  host.
+  host. OCI answers "bucket not found" both when it doesn't exist and when the VM may not read it.
+  An upload that fails on `CreateBucket` / `InvalidCompartmentId` means rclone tried to create the
+  bucket: `no_check_bucket = true` in `host/rclone.conf` stops that (the bucket is made by hand).
 - **A scheduled workflow stopped running**: GitHub disables scheduled workflows after 60 days
   without repository activity. The canary re-enables both daily, but if one shows "disabled" in the
   Actions tab, enable it there.

@@ -59,7 +59,14 @@ run sysctl -q -p /etc/sysctl.d/99-elden-path.conf
 ok "vm.swappiness=10"
 
 echo "3. host firewall"
-if iptables -S INPUT 2> /dev/null | grep -q -- '-j REJECT'; then
+# Without root, iptables can't read the rules at all: say so instead of "nothing to open".
+if ! INPUT_RULES="$(iptables -S INPUT 2> /dev/null)"; then
+  if ((DRY)); then
+    info "can't read the firewall rules without sudo: run the dry run with sudo to see this step"
+  else
+    bad "cannot read the host firewall (iptables -S INPUT)"
+  fi
+elif grep -q -- '-j REJECT' <<< "$INPUT_RULES"; then
   for spec in "tcp 80" "tcp 443" "udp 443"; do
     read -r proto port <<< "$spec"
     rule=(-p "$proto" -m state --state NEW -m "$proto" --dport "$port" -j ACCEPT)
