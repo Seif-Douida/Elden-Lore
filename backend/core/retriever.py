@@ -51,6 +51,10 @@ def _env_bool(name: str, default: bool) -> bool:
 
 
 EMBED_MODEL = "BAAI/bge-base-en-v1.5"
+# Query embedding runs on ONNX Runtime (core/embedder.py), same model as the
+# torch-built corpus; parity is gated (eval/embed_parity.py + tests/serving).
+# EMBED_THREADS caps its CPU threads (unset = ONNX Runtime's default).
+EMBED_THREADS = int(os.getenv("EMBED_THREADS") or 0) or None
 COLLECTION = os.getenv("QDRANT_COLLECTION_NAME", "elden_ring")
 QDRANT_HOST = os.getenv("QDRANT_HOST", "localhost")
 QDRANT_PORT = int(os.getenv("QDRANT_PORT", "6333"))
@@ -137,20 +141,6 @@ INTENT_PROFILES: dict[str, dict[str, set[str]]] = {
 VALID_INTENTS = sorted(INTENT_PROFILES.keys())
 
 
-def _select_device() -> str:
-    forced = os.getenv("EMBED_DEVICE")
-    if forced:
-        return forced
-    try:
-        import torch
-
-        if torch.cuda.is_available():
-            return "cuda"
-    except Exception:
-        pass
-    return "cpu"
-
-
 # ── Result container ──────────────────────────────────────────────────────────
 
 
@@ -185,10 +175,10 @@ class Retriever:
         throwaway collection); the defaults are the production wiring."""
         self._collection = collection or COLLECTION
         if model is None:
-            from sentence_transformers import SentenceTransformer
+            from core.embedder import OnnxEmbedder
 
-            self._device = _select_device()
-            self._model = SentenceTransformer(EMBED_MODEL, device=self._device)
+            self._device = "onnx-cpu"
+            self._model = OnnxEmbedder(threads=EMBED_THREADS)
         else:
             self._device = "injected"
             self._model = model

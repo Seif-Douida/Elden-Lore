@@ -18,6 +18,8 @@ Ask it *"How do I access the DLC?"*, *"What is the heaviest armor set?"*, *"Give
 - **Auto-displayed images** — the relevant item/boss/location art is selected and shown with each answer.
 - **Streaming responses** — token streaming over SSE with a typewriter reveal.
 - **Guardrails** — off-topic requests and attempts are deflected in-character.
+- **Private history, no sign-in** — each browser gets a random anonymous ID and sees only its own conversations.
+- **Abuse & quota protection** — per-IP rate limits, a global daily question budget that survives restarts (it protects the free LLM quota), and a kill switch; refusals happen before anything is saved.
 
 ---
 
@@ -63,10 +65,10 @@ Question
 | **Backend** | Python 3.12 · FastAPI · LangChain · Uvicorn (SSE streaming) |
 | **Frontend** | Next.js 16 · React 19 · TypeScript · Tailwind CSS 4 · TanStack Query |
 | **Vector DB** | Qdrant (768-dim, cosine; HNSW + payload indexes) |
-| **Embeddings** | `BAAI/bge-base-en-v1.5` (768-dim), query-prefixed |
+| **Embeddings** | `BAAI/bge-base-en-v1.5` (768-dim), query-prefixed · corpus embedded with sentence-transformers on GPU · queries embedded with **ONNX Runtime** (no torch in the server), parity-tested against the torch vectors |
 | **LLM** | Google **Gemma 4** (primary) with NVIDIA NIM cross-provider fallback |
-| **Persistence** | Supabase Postgres (optional — conversation history) |
-| **Deploy** | Backend → GCP Cloud Run · Frontend → Vercel · Qdrant → Qdrant Cloud |
+| **Persistence** | Postgres (conversation history + the daily question budget) |
+| **Deploy** | Frontend → Vercel · Backend, Qdrant and Postgres → one Oracle Cloud VM (migration in progress) |
 | **Corpus** | Fextralife Elden Ring wiki (base game + Shadow of the Erdtree) — ~39k chunks |
 
 ### The LLM tier chain
@@ -84,7 +86,7 @@ Gemma 4 (gemma-4-26b-a4b-it)  ──▶  Gemma 4 (31b)  ──▶  NVIDIA NIM (n
 
 ## Run it locally
 
-You need **[uv](https://docs.astral.sh/uv/)** (Python), **Node 20+**, **Docker** (for Qdrant), and a **free [Google AI Studio API key](https://aistudio.google.com/apikey)** (for Gemma). An NVIDIA NIM key is optional (fallback only).
+You need **[uv](https://docs.astral.sh/uv/)** (Python), **Node 20+**, **Docker** (for Qdrant + Postgres), and a **free [Google AI Studio API key](https://aistudio.google.com/apikey)** (for Gemma). An NVIDIA NIM key is optional (fallback only).
 
 ### 1. Clone & configure
 
@@ -94,11 +96,14 @@ cd Elden-Lore
 cp .env.example .env      # then fill in GOOGLE_API_KEY (minimum)
 ```
 
-### 2. Start Qdrant
+### 2. Start Qdrant + Postgres, create the schema
 
 ```bash
-docker compose up -d
+docker compose up -d                  # Qdrant on 6333, Postgres on 127.0.0.1:5433
+cd backend && uv run alembic upgrade head && cd ..
 ```
+
+`uv sync` installs everything, including the offline data pipeline (torch, spaCy…). The API server alone needs only `uv sync --no-default-groups`.
 
 ### 3. Load the corpus — pick ONE (both skip the whole scrape→chunk→embed pipeline)
 
@@ -114,7 +119,7 @@ curl.exe -X POST "http://localhost:6333/collections/elden_ring/snapshots/upload?
 ```
 
 
-> The **backend** does download the ~400 MB `bge-base` model on first run to embed *your queries* — this is automatic and runs fine on CPU.
+> The **backend** downloads a pinned ~436 MB ONNX export of `bge-base` on first run to embed *your queries* — this is automatic and runs fine on CPU (no torch needed).
 
 ### 4. Start the backend (port 3000)
 
@@ -154,7 +159,7 @@ frontend/
 ## Future work
 
 - **YouTube transcript ingestion** — pull transcripts from lore channels (VaatiVidya, etc.) into the corpus so the bot can draw on community lore interpretation, not just the wiki's factual pages. This is the biggest planned expansion of the knowledge base.
-- **Real authentication** — auth is currently a dev stub; wire up JWT/Supabase auth (the schema already supports per-user conversations).
+- **Optional sign-in** — visitors get an anonymous per-browser identity today; signing in would carry history across devices (the schema already keys conversations by user).
 - **Inline images** — a second pass to place images *within* the answer at the relevant sentence, not just as a source strip.
 - **Multi-tagged entity variants** — richer handling of entities that span several wiki pages (phase-variant bosses, altered armor, etc.).
 

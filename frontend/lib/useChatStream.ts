@@ -15,8 +15,9 @@
 // network batching. The full text is never lost; we only pace its display.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { API_URL } from "./api";
+import { API_URL, errorMessage } from "./api";
 import { handleEvent, parseFrame, splitFrames } from "./sse";
+import { visitorHeaders } from "./visitor";
 import type { Tone, Source, EntityImage } from "./types";
 
 export interface StreamState {
@@ -151,13 +152,16 @@ export function useChatStream() {
           `${API_URL}/conversations/${conversationId}/chat`,
           {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json", ...visitorHeaders() },
             body: JSON.stringify({ question, k: opts?.k ?? 8, tone: opts?.tone ?? null }),
             signal: ac.signal,
           }
         );
 
-        if (!res.ok || !res.body) throw new Error(`Request failed (${res.status})`);
+        // Refusals (429 rate limit, 503 budget/kill switch) come back before the
+        // stream starts, with a message meant for the visitor.
+        if (!res.ok) throw new Error(await errorMessage(res));
+        if (!res.body) throw new Error(`Request failed (${res.status})`);
 
         const reader = res.body.getReader();
         const decoder = new TextDecoder();

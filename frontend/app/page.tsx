@@ -7,7 +7,7 @@ import { api } from "@/lib/api";
 import { Sidebar } from "@/components/Sidebar";
 import { ChatView } from "@/components/ChatView";
 
-function EmptyState({ onNew }: { onNew: () => void }) {
+function EmptyState({ onNew, error }: { onNew: () => void; error?: string | null }) {
   return (
     <main style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", textAlign: "center", padding: 32 }}>
       <h2 className="font-display" style={{ color: "var(--gold)", fontSize: 28, letterSpacing: "0.12em", margin: "0 0 12px" }}>
@@ -23,6 +23,10 @@ function EmptyState({ onNew }: { onNew: () => void }) {
       >
         BEGIN A CHAT
       </button>
+      {/* Same style as ChatView's stream error. */}
+      {error && (
+        <div style={{ color: "#c97a5a", margin: "16px 0 0", fontSize: 15 }}>{error}</div>
+      )}
     </main>
   );
 }
@@ -72,7 +76,7 @@ export default function Home() {
           onOpenSidebar={() => setSidebarOpen(true)}
         />
       ) : (
-        <EmptyState onNew={() => createMut.mutate()} />
+        <EmptyState onNew={() => createMut.mutate()} error={createMut.error?.message} />
       )}
     </div>
   );

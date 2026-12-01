@@ -1,0 +1,5 @@
+# Revisions that git blame should skip (purely mechanical changes).
+# Use: git config blame.ignoreRevsFile .git-blame-ignore-revs (GitHub applies it automatically).
+
+# M2.5: ruff format + safe fixes across backend/ and data_pipeline/ (no behaviour change)
+6e6db6fedba81a73fae03967128285f7890dda31

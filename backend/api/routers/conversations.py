@@ -20,17 +20,18 @@ import json
 import time
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 
-from api.auth import get_current_user
+from api.auth import get_current_user, visitor_tag
 from api.config import get_settings
 from api.db import repository as repo
 from api.db.session import get_session
-from api.deps import get_generator, get_pipeline
+from api.deps import get_gate, get_generator, get_pipeline
+from api.limits import ChatGate, client_key
 from api.logging_config import get_logger
 from core.generate import Generator, answer_stats
 from core.pipeline import Pipeline
@@ -87,9 +88,12 @@ def _msg_out(m) -> dict:
 @router.post("")
 async def create(
     body: CreateConversation,
+    request: Request,
     user_id: uuid.UUID = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
+    gate: ChatGate = Depends(get_gate),
 ) -> dict:
+    gate.check_create_ip(_client(request))
     conv = await repo.create_conversation(
         db, user_id, title=body.title or "New conversation", tone=body.tone
     )
@@ -149,18 +153,30 @@ def _sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
+def _client(request: Request) -> str:
+    return client_key(request.client.host if request.client else None)
+
+
 @router.post("/{conv_id}/chat")
 async def conversation_chat(
     conv_id: uuid.UUID,
     body: ChatMessage,
+    request: Request,
     user_id: uuid.UUID = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
     pipeline: Pipeline = Depends(get_pipeline),
     generator: Generator = Depends(get_generator),
+    gate: ChatGate = Depends(get_gate),
 ) -> StreamingResponse:
+    # Every refusal happens before anything is written (F5). Order: kill switch,
+    # ownership, per-IP limit, then the global budget (so a request refused by
+    # its IP limit doesn't spend budget).
+    gate.check_enabled()
     conv = await repo.get_conversation(db, conv_id, user_id)
     if conv is None:
         raise HTTPException(404, "Conversation not found")
+    gate.check_chat_ip(_client(request))
+    await gate.consume_budget(db)
 
     # 1) history from recent messages
     recent = await repo.get_recent_messages(db, conv_id, _settings.history_turns)
@@ -252,7 +268,7 @@ async def conversation_chat(
                     "fields": {
                         **stats,
                         "conv_id": str(conv_id),
-                        "user_id": str(user_id),
+                        "visitor": visitor_tag(user_id),  # never the id: it's a secret
                         "question": body.question[:200],
                     }
                 },

@@ -1,8 +1,8 @@
 """
 backend/api/db/session.py
 
-Async SQLAlchemy engine + session factory, pointed at Supabase Postgres via the
-asyncpg driver. A FastAPI dependency yields a session per request.
+Async SQLAlchemy engine + session factory for Postgres (asyncpg driver). A
+FastAPI dependency yields a session per request.
 """
 
 from __future__ import annotations
@@ -31,14 +31,14 @@ def build_engine() -> None:
         return
     if not _settings.database_url:
         raise RuntimeError(
-            "DATABASE_URL is not set. Add your Supabase async connection string "
-            "(postgresql+asyncpg://...) to .env."
+            "DATABASE_URL is not set. Add an async Postgres URL "
+            "(postgresql+asyncpg://...) to .env; locally: the compose Postgres."
         )
     _engine = create_async_engine(
         _settings.database_url,
         pool_size=5,
         max_overflow=5,
-        pool_pre_ping=True,  # validate connections (Supabase closes idle ones)
+        pool_pre_ping=True,  # validate connections (servers close idle ones)
         echo=False,
     )
     _sessionmaker = async_sessionmaker(_engine, expire_on_commit=False)

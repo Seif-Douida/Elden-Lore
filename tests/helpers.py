@@ -226,3 +226,114 @@ def parse_sse(body: str) -> list[tuple[str, dict]]:
                 data = json.loads(line[len("data:") :].strip())
         events.append((event, data))
     return events
+
+
+# ── API-level fakes (pipeline, generator, conversation repo, chat gate) ─────────
+
+
+class FakePipeline:
+    """Stands in for core.pipeline.Pipeline: one Moonveil chunk, or a failure."""
+
+    def __init__(self, fail: bool = False):
+        self.fail = fail
+
+    def run(self, question, history=None, k=8):
+        from core.pipeline import PipelineResult
+
+        if self.fail:
+            raise RuntimeError("router tiers exhausted")
+        chunk = make_chunk(
+            "Moonveil",
+            raw_text="Moonveil is a katana found in Gael Tunnel.",
+            image_url="https://img.example/moonveil.png",
+        )
+        return PipelineResult(
+            question=question,
+            decision=make_decision(entity_focus=["Moonveil"]),
+            chunks=[chunk],
+            retrieved=True,
+            timings={"router_ms": 1},
+        )
+
+
+class FakeGenerator:
+    """Stands in for core.generate.Generator: streams fixed tokens, or dies mid-stream."""
+
+    def __init__(self, tokens=("Moonveil ", "is in Gael Tunnel."), fail_after: int | None = None):
+        self.tokens = tokens
+        self.fail_after = fail_after
+
+    def stream(self, result, history=None, trace=None):
+        if trace is not None:
+            trace["model"] = "fake-model"
+        for i, t in enumerate(self.tokens):
+            if self.fail_after is not None and i == self.fail_after:
+                raise RuntimeError("LLM died mid-stream")
+            yield t
+
+
+@dataclass
+class FakeConversation:
+    title: str = "Existing chat"
+
+
+def install_fake_conversation_repo(monkeypatch, exists: Callable[[], bool] = lambda: True):
+    """Replace api.db.repository's chat-path functions with an in-memory recorder.
+    Returns the list of saved messages ({role, content, sources})."""
+    import api.db.repository as repo
+
+    saved: list[dict] = []
+
+    async def get_conversation(db, conv_id, user_id, with_messages=False):
+        return FakeConversation() if exists() else None
+
+    async def get_recent_messages(db, conv_id, limit):
+        return []
+
+    async def add_message(db, conv_id, role, content, sources=None, images=None, tone=None):
+        saved.append({"role": role, "content": content, "sources": sources})
+
+    async def rename_conversation(db, conv_id, user_id, title=None, tone=None):
+        return None
+
+    for name, fn in [
+        ("get_conversation", get_conversation),
+        ("get_recent_messages", get_recent_messages),
+        ("add_message", add_message),
+        ("rename_conversation", rename_conversation),
+    ]:
+        monkeypatch.setattr(repo, name, fn)
+    return saved
+
+
+class ManualClock:
+    """A monotonic clock the test moves by hand."""
+
+    def __init__(self, t: float = 1000.0):
+        self.t = t
+
+    def __call__(self) -> float:
+        return self.t
+
+
+def make_gate(
+    *,
+    enabled: bool = True,
+    daily_limit: int = 10_000,
+    chat_rules=((10_000, 60),),
+    create_rules=((10_000, 3600),),
+    clock: Callable[[], float] | None = None,
+):
+    """A ChatGate with an in-memory budget; generous by default so API tests that
+    aren't about limits never trip them."""
+    from api.limits import ChatGate, MemoryBudget, SlidingWindowLimiter
+
+    clock = clock or ManualClock()
+    return ChatGate(
+        enabled=enabled,
+        budget=MemoryBudget(),
+        daily_limit=daily_limit,
+        timezone="America/Los_Angeles",
+        chat_limiter=SlidingWindowLimiter(list(chat_rules), clock=clock),
+        create_limiter=SlidingWindowLimiter(list(create_rules), clock=clock),
+    )
