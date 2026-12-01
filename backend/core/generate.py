@@ -23,6 +23,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
+from core.fallback import chunk_text
 from core.llm import get_chat_llm
 from core.pipeline import Pipeline, PipelineResult
 from core.prompts import build_messages, format_sources, select_images
@@ -35,22 +36,8 @@ _NO_CONTEXT_FALLBACK = (
 )
 
 
-def _chunk_text(chunk) -> str:
-    """Normalize a streamed chunk's content to a plain string. Gemini/Gemma can
-    return `content` as a str OR a list of content blocks (str or {'type':'text',
-    'text':...}); the list form broke '"".join(parts)' downstream. Always coerce."""
-    c = getattr(chunk, "content", "")
-    if isinstance(c, str):
-        return c
-    if isinstance(c, list):
-        out = []
-        for b in c:
-            if isinstance(b, str):
-                out.append(b)
-            elif isinstance(b, dict):
-                out.append(b.get("text") or b.get("content") or "")
-        return "".join(out)
-    return str(c) if c else ""
+# Plain text of a streamed chunk (str or Gemini content blocks); lives with the chain.
+_chunk_text = chunk_text
 
 
 def _extract_model(chunk) -> str | None:
@@ -81,8 +68,9 @@ class GenerationResult:
 
 
 class Generator:
-    def __init__(self) -> None:
-        self._llm = get_chat_llm()
+    def __init__(self, llm=None) -> None:
+        # llm: the generation tier chain (core.fallback.FallbackChain); injectable for tests.
+        self._llm = llm if llm is not None else get_chat_llm()
 
     # ── streaming (pure) ─────────────────────────────────────────────────────
     def stream(
@@ -129,9 +117,11 @@ class Generator:
         yield from self._stream_llm(messages, trace)
 
     def _stream_llm(self, messages, trace: dict | None) -> Iterator[str]:
-        """Stream tokens from the chat chain, recording the answering model."""
-        for chunk in self._llm.stream(messages):
-            if trace is not None and "model" not in trace:
+        """Stream tokens from the chat chain, recording the answering model (the chain sets
+        trace["model"] when it commits to a tier; chunk metadata is the fallback)."""
+        trace = trace if trace is not None else {}
+        for chunk in self._llm.stream(messages, trace=trace):
+            if "model" not in trace:
                 m = _extract_model(chunk)
                 if m:
                     trace["model"] = m

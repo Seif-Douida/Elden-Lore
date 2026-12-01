@@ -1,122 +1,131 @@
-"""LLM tier logic (core/llm.py). No network: Gemini responses are faked by patching
-the parent class's generation methods.
+"""LLM tier building (core/llm.py). No network: Gemini responses are faked by patching
+the parent class's generation methods. Fallback behaviour itself: tests/unit/test_fallback.py.
 
-LOCKED: fallback only on retryable errors (rate limit / server / timeout /
-connection), never on 400/auth; tiers are credential-gated.
+LOCKED: fall back only on retryable errors (rate limit / server / timeout / connection),
+never on 400/auth.
 """
 
 from __future__ import annotations
 
 import pytest
-from google.genai.errors import ClientError, ServerError
-from langchain_core.runnables import RunnableLambda
+from google.genai.errors import ClientError
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_google_genai.chat_models import ChatGoogleGenerativeAIError
 
+import core.fallback as fb
 import core.llm as llm
 
 
-def client_error(code: int) -> ClientError:
-    return ClientError(code, {"error": {"code": code, "message": "x", "status": "S"}})
+def client_error(code: int, message: str = "x") -> ClientError:
+    return ClientError(code, {"error": {"code": code, "message": message, "status": "S"}})
 
 
-def wrapped(code: int) -> ChatGoogleGenerativeAIError:
+def wrapped(code: int, message: str = "x") -> ChatGoogleGenerativeAIError:
     """What langchain-google-genai 4.x raises for a Gemini 4xx: a wrapper whose
     __cause__ is the original ClientError."""
     try:
         try:
-            raise client_error(code)
+            raise client_error(code, message)
         except ClientError as e:
             raise ChatGoogleGenerativeAIError(f"Error calling model ({code})") from e
     except ChatGoogleGenerativeAIError as w:
         return w
 
 
-def is_retryable(exc: BaseException) -> bool:
-    return isinstance(exc, llm._retryable_exceptions())
-
-
-# ── spec parsing + per-provider structured method ────────────────────────────
+# ── tier specs + orders ──────────────────────────────────────────────────────
 
 
 @pytest.mark.parametrize(
     ("spec", "expected"),
     [
-        ("gemini:gemma-4-31b-it", ("gemini", "gemma-4-31b-it")),
-        (" NIM ", ("nim", None)),
-        ("nim:meta/llama-3.1-8b-instruct", ("nim", "meta/llama-3.1-8b-instruct")),
-        ("ollama:llama3:8b", ("ollama", "llama3:8b")),  # split on the FIRST colon only
+        ("gemini:gemma-4-31b-it", "gemma-4-31b-it"),
+        (" gemini-3.5-flash-lite ", "gemini-3.5-flash-lite"),
+        ("nim", None),  # NVIDIA was removed in M3c
+        ("nim:meta/llama-3.1-8b-instruct", None),
+        ("ollama:llama3:8b", None),
+        ("gpt-5", None),
     ],
 )
-def test_parse_spec(spec, expected):
+def test_only_google_models_are_accepted_as_tiers(spec, expected):
     assert llm._parse_spec(spec) == expected
 
 
-def test_parse_order_falls_back_to_the_default():
+def test_parse_order_drops_unknown_tiers_and_falls_back_to_the_default():
     assert llm._parse_order(None, ["a"]) == ["a"]
     assert llm._parse_order(" , ", ["a"]) == ["a"]
-    assert llm._parse_order("x, y", ["a"]) == ["x", "y"]
+    assert llm._parse_order("nim, ollama:x", ["a"]) == ["a"]
+    assert llm._parse_order("gemma-4-26b-a4b-it, nim, gemini:gemini-2.5-flash", ["a"]) == [
+        "gemma-4-26b-a4b-it",
+        "gemini-2.5-flash",
+    ]
 
 
-def test_default_tier_order_is_gemma_moe_then_dense_then_nim():
-    assert llm._DEFAULT_GEN_ORDER == ["gemini:gemma-4-26b-a4b-it", "gemini:gemma-4-31b-it", "nim"]
-    assert llm._DEFAULT_ROUTER_ORDER[0] == "gemini:gemma-4-26b-a4b-it"
-
-
-def test_gemma_uses_json_mode_and_nim_uses_function_calling():
-    """Gemma has no function-calling; the wrong method hard-fails ('Invalid json output')."""
-    assert llm._structured_method("gemini") == "json_mode"
-    assert llm._structured_method("nim") is None
-
-
-# ── credential gating ────────────────────────────────────────────────────────
-
-
-def test_tiers_without_credentials_are_skipped(monkeypatch):
-    monkeypatch.setattr(llm, "GOOGLE_API_KEY", None)
-    monkeypatch.setattr(llm, "NVIDIA_API_KEY", None)
-    assert llm._build_from_order(["gemini:gemma-4-26b-a4b-it", "nim"], 0.0) == []
-    assert llm._build_tier("unknown-provider", 0.0) is None
-    with pytest.raises(RuntimeError, match="No LLM provider configured"):
-        llm._chain([])
-
-
-def test_gemini_tier_disables_gemma_thinking(monkeypatch):
-    """Gemma 4 is a reasoning model: without thinking_level='minimal' the first
-    token arrives after 10-30s of hidden thinking."""
-    monkeypatch.setattr(llm, "GOOGLE_API_KEY", "test-key")
-    tier = llm._build_gemini(0.0, model="gemma-4-26b-a4b-it")
-    assert isinstance(tier, llm._gemini_chat_class())
-    assert tier.thinking_level == "minimal"
-
-
-# ── retryable contract ───────────────────────────────────────────────────────
+def test_default_orders_put_flash_lite_first_and_gemma_last():
+    """M3c probe (2026-12-01): Flash-Lite answered every call in ~1 s; Gemma 0/22."""
+    for order in (llm._DEFAULT_GEN_ORDER, llm._DEFAULT_ROUTER_ORDER):
+        assert order[0] == "gemini-3.5-flash-lite"
+        assert order[-2:] == ["gemma-4-26b-a4b-it", "gemma-4-31b-it"]
+        assert all(llm._parse_spec(m) == m for m in order)
 
 
 @pytest.mark.parametrize(
-    "exc",
+    ("model", "expected"),
     [
-        ConnectionError(),
-        TimeoutError(),
-        llm.ProviderRateLimitError("429"),
-        ServerError(503, {"error": {"code": 503, "message": "x", "status": "UNAVAILABLE"}}),
+        ("gemini-2.5-flash", {"thinking_budget": 0}),
+        ("gemini-2.5-flash-lite", {"thinking_budget": 0}),
+        ("gemini-3.5-flash-lite", {"thinking_level": "minimal"}),
+        ("gemma-4-26b-a4b-it", {"thinking_level": "minimal"}),
+        ("gemini-4-hydrogen", {"thinking_level": "low"}),
     ],
 )
-def test_rate_limit_server_timeout_and_connection_errors_are_retryable(exc):
-    assert is_retryable(exc)
+def test_thinking_is_set_per_model_family(model, expected):
+    assert llm.thinking_kwargs(model) == expected
 
 
-@pytest.mark.parametrize("code", [400, 401, 403, 404])
-def test_client_errors_are_never_retryable(code):
-    assert not is_retryable(client_error(code))
-    assert not is_retryable(wrapped(code))
+# ── building ─────────────────────────────────────────────────────────────────
 
 
-def test_generic_errors_are_not_retryable():
-    assert not is_retryable(ValueError("bad schema"))
+def test_without_a_google_key_nothing_is_built(monkeypatch):
+    monkeypatch.setattr(llm, "GOOGLE_API_KEY", None)
+    assert llm._build_gemini(0.0, "gemini-3.5-flash-lite") is None
+    assert llm.configured_tiers() == []
+    with pytest.raises(RuntimeError, match="no LLM tier configured"):
+        llm.get_chat_llm()
 
 
-# ── Gemini 429 reclassification (the tier the default order uses) ────────────
+def test_gemini_tiers_get_family_thinking_no_sdk_retry_and_a_client_timeout(monkeypatch):
+    monkeypatch.setattr(llm, "GOOGLE_API_KEY", "test-key")
+    gemma = llm._build_gemini(0.0, "gemma-4-26b-a4b-it")
+    assert isinstance(gemma, llm._gemini_chat_class())
+    assert gemma.thinking_level == "minimal"
+    assert gemma.max_retries == 1  # SDK attempts incl. the first: the chain is the retry
+    assert gemma.timeout == llm.LLM_CLIENT_TIMEOUT_S
+    flash = llm._build_gemini(0.0, "gemini-2.5-flash")
+    assert flash.thinking_budget == 0 and flash.thinking_level is None
+
+
+def test_chains_follow_the_configured_orders_with_their_deadlines(monkeypatch):
+    monkeypatch.setattr(llm, "GOOGLE_API_KEY", "test-key")
+    gen = llm.get_chat_llm()
+    assert gen.names == llm.GEN_TIER_ORDER
+    assert gen.first_token_s == llm.GEN_FIRST_TOKEN_S
+
+    from core.router import RouterDecision
+
+    router = llm.get_structured_llm(RouterDecision)
+    assert router.names == llm.ROUTER_TIER_ORDER
+    assert {t.deadline_s for t in router.tiers} == {llm.ROUTER_DEADLINE_S}
+
+
+def test_configured_tiers_lists_each_role(monkeypatch):
+    monkeypatch.setattr(llm, "GOOGLE_API_KEY", "test-key")
+    tiers = llm.configured_tiers()
+    assert tiers[0] == f"gen:{llm.GEN_TIER_ORDER[0]}"
+    assert f"router:{llm.ROUTER_TIER_ORDER[0]}" in tiers
+    assert tiers[-1] == f"call2:{llm.DECISION_MODEL}"
+
+
+# ── 429 reclassification (LangChain wraps every 4xx in one class) ────────────
 
 
 @pytest.fixture
@@ -149,24 +158,20 @@ def test_gemini_stream_reclassifies_only_429(monkeypatch, gemini, code, expected
         list(gemini.stream("hi"))
 
 
-# ── end to end through LangChain's fallback chain ────────────────────────────
+def test_a_used_up_day_survives_the_429_reclassification(monkeypatch, gemini):
+    """The quota id lives in the wrapped ClientError; the fallback reads it to block the
+    model until the quota day resets instead of retrying it every minute."""
+
+    def boom(self, *a, **k):
+        raise wrapped(429, "quotaId GenerateRequestsPerDayPerProjectPerModel-FreeTier")
+
+    monkeypatch.setattr(ChatGoogleGenerativeAI, "_generate", boom)
+    with pytest.raises(llm.ProviderRateLimitError) as e:
+        gemini.invoke("hi")
+    assert fb.classify(e.value) == ("quota_day", None)
 
 
-def tier(exc: BaseException | None, answer: str = "") -> RunnableLambda:
-    def run(_):
-        if exc is not None:
-            raise exc
-        return answer
-
-    return RunnableLambda(run)
-
-
-def test_a_rate_limited_primary_falls_back_to_the_next_tier():
-    chain = llm._chain([tier(llm.ProviderRateLimitError("quota")), tier(None, "from nim")])
-    assert chain.invoke("q") == "from nim"
-
-
-def test_a_bad_request_on_the_primary_does_not_fall_back():
-    chain = llm._chain([tier(wrapped(400)), tier(None, "should not be used")])
-    with pytest.raises(ChatGoogleGenerativeAIError):
-        chain.invoke("q")
+@pytest.mark.parametrize("code", [400, 401, 403, 404])
+def test_wrapped_client_errors_never_fall_back(code):
+    assert fb.classify(wrapped(code)) is None
+    assert fb.classify(client_error(code)) is None

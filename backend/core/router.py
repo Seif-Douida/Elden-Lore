@@ -14,9 +14,11 @@ Two LLM calls, with a latency guard:
       Each raw mention → rapidfuzz shortlist of canonical gazetteer names.
 
   Call 2  (entity disambiguation)  — SKIPPED when not needed
-      Given the question + each shortlist, the LLM picks the canonical entity.
-      Skipped entirely when there are no mentions, or when a mention has a
-      single clear candidate (nothing to disambiguate) — saves a round-trip.
+      Given the question + each shortlist, pick the canonical entity BY NUMBER:
+      Google's Decisions API first (a closed-set chooser, ~0.3 s), then the
+      router LLMs (core/decisions.py, build_call2). Skipped entirely when there
+      are no mentions, or when a mention has a single clear candidate (nothing
+      to disambiguate) — saves a round-trip.
 
 Output is a pure ResolvedDecision; wiring to the retriever happens elsewhere so
 each piece stays independently testable.
@@ -36,7 +38,10 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from core import llm as _llm
+from core.decisions import DecisionCall2
 from core.entity_resolver import EntityResolver
+from core.fallback import FallbackChain, Tier
 from core.llm import get_structured_llm
 
 # Intent values MUST match the retriever's INTENT_PROFILES keys.
@@ -314,15 +319,62 @@ Example: if the mention is "Radahn" and candidate 2 "Starscourge Radahn" is \
 the best match, return {"indices": {"Radahn": 2}}."""
 
 
+def call2_prompt(question: str, ambiguous: dict[str, list[str]]) -> str:
+    """The LLM Call 2 prompt: each mention's candidates as a NUMBERED list + a none option."""
+    prompt_lines = [f"Question: {question}", ""]
+    for m, cands in ambiguous.items():
+        prompt_lines.append(f'Mention "{m}":')
+        for i, c in enumerate(cands, 1):
+            prompt_lines.append(f"  {i}. {c}")
+        prompt_lines.append("  0. none of these")
+        prompt_lines.append("")
+    return "\n".join(prompt_lines)
+
+
+class LlmCall2:
+    """Call 2 on a structured LLM chain (EntityChoice, JSON mode)."""
+
+    def __init__(self, structured) -> None:
+        self._llm = structured
+
+    def choose(
+        self, question: str, ambiguous: dict[str, list[str]], debug: dict | None = None
+    ) -> dict[str, int]:
+        choice: EntityChoice = self._llm.invoke(
+            [("system", CALL2_SYSTEM), ("human", call2_prompt(question, ambiguous))]
+        )
+        return choice.indices
+
+
+def build_call2() -> FallbackChain:
+    """Decisions API first (any failure falls back: it's a beta accelerator), then the
+    router LLM chain (which has its own tiers, deadlines and failure memory)."""
+    tiers = []
+    if _llm.GOOGLE_API_KEY and _llm.DECISION_MODEL:
+        tiers.append(
+            Tier(
+                name=_llm.DECISION_MODEL,
+                target=DecisionCall2(_llm.GOOGLE_API_KEY, CALL2_SYSTEM, model=_llm.DECISION_MODEL),
+                deadline_s=_llm.DECISION_DEADLINE_S,
+                fallback_on_any_error=True,
+            )
+        )
+    tiers.append(Tier(name="router-llm", target=LlmCall2(get_structured_llm(EntityChoice))))
+    return FallbackChain(tiers, label="router.call2", cooldown_s=_llm.LLM_COOLDOWN_S)
+
+
 # ── Router ────────────────────────────────────────────────────────────────────
 
 
 class Router:
     def __init__(self, call1=None, call2=None, resolver: EntityResolver | None = None) -> None:
-        # Per-tier structured output: Gemma via JSON mode, NIM via function-calling.
         # Arguments are optional injection points for tests (fake LLMs / resolver).
+        # call2: anything with .choose(question, ambiguous, debug=) — or a structured LLM
+        # with .invoke(messages), which gets the numbered-list prompt (LlmCall2).
         self._call1 = call1 if call1 is not None else get_structured_llm(RouterDecision)
-        self._call2 = call2 if call2 is not None else get_structured_llm(EntityChoice)
+        if call2 is None:
+            call2 = build_call2()
+        self._call2 = call2 if hasattr(call2, "choose") else LlmCall2(call2)
         self._resolver = resolver if resolver is not None else EntityResolver()
 
     def route(self, question: str, history: str | None = None) -> ResolvedDecision:
@@ -330,7 +382,10 @@ class Router:
         user = (
             question if not history else f"Recent conversation:\n{history}\n\nQuestion: {question}"
         )
-        decision: RouterDecision = self._call1.invoke([("system", CALL1_SYSTEM), ("human", user)])
+        c1_trace: dict = {}  # which tier answered (and which failed first)
+        decision: RouterDecision = self._call1.invoke(
+            [("system", CALL1_SYSTEM), ("human", user)], trace=c1_trace
+        )
 
         # ── Resolver step ────────────────────────────────────────────────────
         shortlists: dict[str, list[tuple[str, float]]] = {}
@@ -368,22 +423,13 @@ class Router:
         call2_debug: dict = {}
         if used_call2:
             # ── Call 2: index-based disambiguation ───────────────────────────
-            # Present each mention's candidates as a NUMBERED list; the LLM
-            # returns indices, which can't drift off-list like names can.
-            prompt_lines = [f"Question: {question}", ""]
-            for m, cands in ambiguous.items():
-                prompt_lines.append(f'Mention "{m}":')
-                for i, c in enumerate(cands, 1):
-                    prompt_lines.append(f"  {i}. {c}")
-                prompt_lines.append("  0. none of these")
-                prompt_lines.append("")
-            prompt = "\n".join(prompt_lines)
-
-            choice: EntityChoice = self._call2.invoke([("system", CALL2_SYSTEM), ("human", prompt)])
+            # Each mention's candidates go out NUMBERED; the answer is an index,
+            # which can't drift off-list like names can.
+            c2_trace: dict = {}
+            raw_indices = self._call2.choose(question, ambiguous, debug=c2_trace)
 
             # Map each (mention → index) back to the EXACT candidate string.
             accepted, rejected = [], []
-            raw_indices = choice.indices  # dict[str, int]
 
             # Fallback: if the model returned nothing, use top candidate per mention.
             if not raw_indices:
@@ -429,6 +475,9 @@ class Router:
                     "accepted": accepted,
                     "rejected": rejected,
                 }
+            call2_debug["tier"] = c2_trace.get("tier")
+            if c2_trace.get("confidence"):
+                call2_debug["confidence"] = c2_trace["confidence"]
 
             entity_focus.extend(accepted)
 
@@ -438,6 +487,11 @@ class Router:
 
         if call2_debug:
             resolution_debug = {**resolution_debug, "_call2": call2_debug}
+        if c1_trace:
+            resolution_debug["_call1"] = {
+                "tier": c1_trace.get("tier"),
+                "failures": c1_trace.get("failures", []),
+            }
 
         # Enumeration/summary questions ALWAYS need data — the 26B router sometimes
         # wrongly returns needs_retrieval=False on "how many X" (→ hallucinated

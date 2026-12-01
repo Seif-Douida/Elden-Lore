@@ -1,0 +1,576 @@
+{
+ "name": "v1",
+ "created": "2026-12-01",
+ "description": "Frozen evaluation set: bench questions (eval/questions.json), real-user questions (eval/user_questions.json) and 3 added for M3c. Tag 'bakeoff' marks the 10 questions of the model comparison. Never edit in place: make v2 and keep v1 for old runs.",
+ "questions": [
+  {
+   "id": "drops_radahn",
+   "source": "bench",
+   "question": "What does Radahn drop?",
+   "category": "drops",
+   "expected_entity": "Starscourge Radahn",
+   "expected_intent": "drops",
+   "tags": [
+    "bakeoff"
+   ]
+  },
+  {
+   "id": "drops_malenia",
+   "source": "bench",
+   "question": "What does Malenia drop?",
+   "category": "drops",
+   "expected_entity": "Malenia Blade of Miquella",
+   "expected_intent": "drops"
+  },
+  {
+   "id": "drops_godrick",
+   "source": "bench",
+   "question": "What does Godrick drop?",
+   "category": "drops",
+   "expected_entity": "Godrick the Grafted",
+   "expected_intent": "drops"
+  },
+  {
+   "id": "drops_fire_giant",
+   "source": "bench",
+   "question": "What does the Fire Giant drop?",
+   "category": "drops",
+   "expected_entity": "Fire Giant",
+   "expected_intent": "drops"
+  },
+  {
+   "id": "strat_malenia",
+   "source": "bench",
+   "question": "How do I beat Malenia?",
+   "category": "strategy",
+   "expected_entity": "Malenia Blade of Miquella",
+   "expected_intent": "strategy"
+  },
+  {
+   "id": "strat_margit",
+   "source": "bench",
+   "question": "How do I beat Margit the Fell Omen?",
+   "category": "strategy",
+   "expected_entity": "Margit the Fell Omen",
+   "expected_intent": "strategy"
+  },
+  {
+   "id": "strat_radahn",
+   "source": "bench",
+   "question": "What are the best tips to defeat Starscourge Radahn?",
+   "category": "strategy",
+   "expected_entity": "Starscourge Radahn",
+   "expected_intent": "strategy"
+  },
+  {
+   "id": "strat_rennala",
+   "source": "bench",
+   "question": "How do I defeat Rennala Queen of the Full Moon?",
+   "category": "strategy",
+   "expected_entity": "Rennala Queen of the Full Moon",
+   "expected_intent": "strategy"
+  },
+  {
+   "id": "loc_meteorite",
+   "source": "bench",
+   "question": "Where can I find the Meteorite Staff?",
+   "category": "location",
+   "expected_entity": "Meteorite Staff",
+   "expected_intent": "location"
+  },
+  {
+   "id": "loc_alexander",
+   "source": "bench",
+   "question": "Where is Alexander the Iron Fist?",
+   "category": "location",
+   "expected_entity": "Iron Fist Alexander",
+   "expected_intent": "location"
+  },
+  {
+   "id": "loc_nokron",
+   "source": "bench",
+   "question": "How do I get to Nokron Eternal City?",
+   "category": "location",
+   "expected_entity": "Nokron, the Eternal City",
+   "expected_intent": "location"
+  },
+  {
+   "id": "loc_moonveil",
+   "source": "bench",
+   "question": "Where can I find the Moonveil katana?",
+   "category": "location",
+   "expected_entity": "Moonveil",
+   "expected_intent": "location",
+   "notes": "known data gap — may not be in corpus"
+  },
+  {
+   "id": "lore_marika",
+   "source": "bench",
+   "question": "Tell me the story of Queen Marika.",
+   "category": "lore",
+   "expected_entity": "Queen Marika",
+   "expected_intent": "lore",
+   "tags": [
+    "bakeoff"
+   ]
+  },
+  {
+   "id": "lore_ranni",
+   "source": "bench",
+   "question": "Who is Ranni the Witch?",
+   "category": "lore",
+   "expected_entity": "Ranni the Witch",
+   "expected_intent": "lore"
+  },
+  {
+   "id": "lore_godwyn",
+   "source": "bench",
+   "question": "What happened to Godwyn the Golden?",
+   "category": "lore",
+   "expected_entity": "Godwyn the Golden",
+   "expected_intent": "lore",
+   "tags": [
+    "bakeoff"
+   ]
+  },
+  {
+   "id": "lore_elden_ring",
+   "source": "bench",
+   "question": "What is the Elden Ring and what happened to it?",
+   "category": "lore",
+   "expected_entity": "",
+   "expected_intent": "lore"
+  },
+  {
+   "id": "quest_ranni",
+   "source": "bench",
+   "question": "How do I progress Ranni's questline?",
+   "category": "quest",
+   "expected_entity": "Ranni the Witch",
+   "expected_intent": "quest",
+   "tags": [
+    "bakeoff"
+   ]
+  },
+  {
+   "id": "quest_fia",
+   "source": "bench",
+   "question": "How do I complete Fia's questline?",
+   "category": "quest",
+   "expected_entity": "Fia",
+   "expected_intent": "quest"
+  },
+  {
+   "id": "quest_alexander",
+   "source": "bench",
+   "question": "How do I advance Alexander's questline?",
+   "category": "quest",
+   "expected_entity": "Iron Fist Alexander",
+   "expected_intent": "quest"
+  },
+  {
+   "id": "dial_ranni",
+   "source": "bench",
+   "question": "What does Ranni say when you first meet her?",
+   "category": "dialogue",
+   "expected_entity": "Ranni the Witch",
+   "expected_intent": "dialogue"
+  },
+  {
+   "id": "dial_melina",
+   "source": "bench",
+   "question": "What does Melina say about the Two Fingers?",
+   "category": "dialogue",
+   "expected_entity": "Melina",
+   "expected_intent": "dialogue",
+   "tags": [
+    "bakeoff"
+   ]
+  },
+  {
+   "id": "ambig_greatsword",
+   "source": "bench",
+   "question": "Where can I find the Greatsword?",
+   "category": "ambiguous",
+   "expected_entity": "Greatsword",
+   "expected_intent": "location"
+  },
+  {
+   "id": "ambig_swords",
+   "source": "bench",
+   "question": "What are the best swords in Elden Ring?",
+   "category": "ambiguous",
+   "expected_entity": "",
+   "expected_intent": ""
+  },
+  {
+   "id": "typo_malenia",
+   "source": "bench",
+   "question": "How do I beat Melania?",
+   "category": "misspell",
+   "expected_entity": "Malenia Blade of Miquella",
+   "expected_intent": "strategy",
+   "tags": [
+    "bakeoff"
+   ]
+  },
+  {
+   "id": "typo_morgott",
+   "source": "bench",
+   "question": "Where do I fight Morgot the Omen King?",
+   "category": "misspell",
+   "expected_entity": "Morgott the Omen King",
+   "expected_intent": "location"
+  },
+  {
+   "id": "summ_great_runes",
+   "source": "bench",
+   "question": "How many Great Runes are there in Elden Ring?",
+   "category": "summary",
+   "expected_entity": "",
+   "expected_intent": "summary",
+   "tags": [
+    "bakeoff"
+   ]
+  },
+  {
+   "id": "summ_legacy_dung",
+   "source": "bench",
+   "question": "What are all the legacy dungeons in Elden Ring?",
+   "category": "summary",
+   "expected_entity": "",
+   "expected_intent": "summary"
+  },
+  {
+   "id": "chat_hello",
+   "source": "bench",
+   "question": "Hello, I just started playing Elden Ring!",
+   "category": "no_retrieval",
+   "expected_entity": "",
+   "expected_intent": ""
+  },
+  {
+   "id": "chat_help",
+   "source": "bench",
+   "question": "What kind of questions can you help me with?",
+   "category": "no_retrieval",
+   "expected_entity": "",
+   "expected_intent": ""
+  },
+  {
+   "id": "user_mohgwyn",
+   "source": "user",
+   "question": "I am in the mountain top of the giants, How can I reach Mohgwyn Palace?",
+   "category": "location",
+   "expected_entity": "Mohgwyn Palace",
+   "expected_intent": "location"
+  },
+  {
+   "id": "user_somber_stones",
+   "source": "user",
+   "question": "I would like you tell me how many somber ancient dragon smithing stones are there in the DLC and provide me their location.",
+   "category": "summary",
+   "expected_entity": "",
+   "expected_intent": "summary"
+  },
+  {
+   "id": "user_dlc_bosses_1",
+   "source": "user",
+   "question": "How many main dlc bosses are there ?",
+   "category": "summary",
+   "expected_entity": "",
+   "expected_intent": "summary"
+  },
+  {
+   "id": "user_dlc_first",
+   "source": "user",
+   "question": "Where should I go first in the DLC?",
+   "category": "summary",
+   "expected_entity": "",
+   "expected_intent": "summary"
+  },
+  {
+   "id": "user_dlc_access",
+   "source": "user",
+   "question": "How do I access the DLC starting point from the base game?",
+   "category": "location",
+   "expected_entity": "",
+   "expected_intent": "location"
+  },
+  {
+   "id": "user_milady",
+   "source": "user",
+   "question": "Hello. I am looking for the milady sword in the dlc. where can I find it?",
+   "category": "location",
+   "expected_entity": "Milady",
+   "expected_intent": "location"
+  },
+  {
+   "id": "user_castle_ensis",
+   "source": "user",
+   "question": "How do I access Castle Ensis?",
+   "category": "location",
+   "expected_entity": "Castle Ensis",
+   "expected_intent": "location"
+  },
+  {
+   "id": "user_frenzied_ending",
+   "source": "user",
+   "question": "I would like to get the frenzied flame ending",
+   "category": "quest",
+   "expected_entity": "",
+   "expected_intent": "quest"
+  },
+  {
+   "id": "user_dragons_lore",
+   "source": "user",
+   "question": "I am fascinated about the dragons in elden ring. Can you tell more about them?",
+   "category": "lore",
+   "expected_entity": "",
+   "expected_intent": "lore"
+  },
+  {
+   "id": "user_placidusax",
+   "source": "user",
+   "question": "Who is the nemesis of placidusax?",
+   "category": "lore",
+   "expected_entity": "Dragonlord Placidusax",
+   "expected_intent": "lore"
+  },
+  {
+   "id": "user_messmer_lore",
+   "source": "user",
+   "question": "Tell me the story of Messmer the Impaler.",
+   "category": "lore",
+   "expected_entity": "Messmer the Impaler",
+   "expected_intent": "lore"
+  },
+  {
+   "id": "user_greatsword",
+   "source": "user",
+   "question": "Where can I find the Greatsword?",
+   "category": "ambiguous",
+   "expected_entity": "Greatsword",
+   "expected_intent": "location"
+  },
+  {
+   "id": "user_bloodhound_fang",
+   "source": "user",
+   "question": "Give me the stats of the Bloodhound fang",
+   "category": "item_desc",
+   "expected_entity": "Bloodhound's Fang",
+   "expected_intent": ""
+  },
+  {
+   "id": "user_abyssal_woods",
+   "source": "user",
+   "question": "How do I reach the abyssal woods?",
+   "category": "location",
+   "expected_entity": "Abyssal Woods",
+   "expected_intent": "location"
+  },
+  {
+   "id": "user_dlc_bosses_2",
+   "source": "user",
+   "question": "How many main bosses in the dlc are there?",
+   "category": "summary",
+   "expected_entity": "",
+   "expected_intent": "summary"
+  },
+  {
+   "id": "user_duskborn_ending",
+   "source": "user",
+   "question": "How do I achieve the Age of the Duskborn Ending?",
+   "category": "quest",
+   "expected_entity": "",
+   "expected_intent": "quest"
+  },
+  {
+   "id": "user_fia_quest",
+   "source": "user",
+   "question": "guide me through Fia's questline",
+   "category": "quest",
+   "expected_entity": "Fia",
+   "expected_intent": "quest"
+  },
+  {
+   "id": "user_vyke_lore",
+   "source": "user",
+   "question": "Who is Vyke?",
+   "category": "lore",
+   "expected_entity": "Vyke",
+   "expected_intent": "lore"
+  },
+  {
+   "id": "user_mandatory_bosses",
+   "source": "user",
+   "question": "Give me all the mandatory bosses to beat elden ring",
+   "category": "summary",
+   "expected_entity": "",
+   "expected_intent": "summary"
+  },
+  {
+   "id": "user_midra_lore",
+   "source": "user",
+   "question": "Explain to me who was Midra?",
+   "category": "lore",
+   "expected_entity": "Midra",
+   "expected_intent": "lore"
+  },
+  {
+   "id": "user_dex_build",
+   "source": "user",
+   "question": "Help me build a dex build?",
+   "category": "strategy",
+   "expected_entity": "",
+   "expected_intent": "strategy"
+  },
+  {
+   "id": "user_radagon_soreseal",
+   "source": "user",
+   "question": "Where can I find the Radagon's Soreseal Talisman?",
+   "category": "location",
+   "expected_entity": "Radagon's Soreseal",
+   "expected_intent": "location"
+  },
+  {
+   "id": "user_malenia_rune",
+   "source": "user",
+   "question": "How to activate Malenia's Great Rune",
+   "category": "quest",
+   "expected_entity": "Malenia's Great Rune",
+   "expected_intent": "quest"
+  },
+  {
+   "id": "user_hornsent_lore",
+   "source": "user",
+   "question": "Hello I want to know about the Hornsent.",
+   "category": "lore",
+   "expected_entity": "Hornsent",
+   "expected_intent": "lore"
+  },
+  {
+   "id": "user_stormveil_items",
+   "source": "user",
+   "question": "I need the list of all important items in stormveil castle.",
+   "category": "summary",
+   "expected_entity": "Stormveil Castle",
+   "expected_intent": "summary"
+  },
+  {
+   "id": "user_count_katanas",
+   "source": "user",
+   "question": "How many katanas are there in elden ring?",
+   "category": "summary",
+   "expected_intent": "summary",
+   "expected_enumerate_group": "Katanas"
+  },
+  {
+   "id": "user_list_katanas",
+   "source": "user",
+   "question": "List me all the katanas",
+   "category": "summary",
+   "expected_intent": "summary",
+   "expected_enumerate_group": "Katanas"
+  },
+  {
+   "id": "user_count_talismans",
+   "source": "user",
+   "question": "How many talismans are there in elden ring?",
+   "category": "summary",
+   "expected_intent": "summary",
+   "expected_enumerate_group": "Talismans"
+  },
+  {
+   "id": "user_count_curved_swords",
+   "source": "user",
+   "question": "How many curved swords are there?",
+   "category": "summary",
+   "expected_intent": "summary",
+   "expected_enumerate_group": "Curved Swords"
+  },
+  {
+   "id": "user_count_greatswords",
+   "source": "user",
+   "question": "How many greatswords are there?",
+   "category": "summary",
+   "expected_intent": "summary",
+   "expected_enumerate_group": "Greatswords"
+  },
+  {
+   "id": "user_age_of_stars",
+   "source": "user",
+   "question": "How to get the age of stars ending?",
+   "category": "quest",
+   "expected_entity": "Ranni",
+   "expected_intent": "quest"
+  },
+  {
+   "id": "user_dms_build",
+   "source": "user",
+   "question": "Can you give me a build using Dark Moon Greatsword?",
+   "category": "strategy",
+   "expected_entity": "Dark Moon Greatsword",
+   "expected_intent": "strategy"
+  },
+  {
+   "id": "user_bloodhound_category",
+   "source": "user",
+   "question": "What weapon category is the bloodhound fang?",
+   "category": "item_desc",
+   "expected_entity": "Bloodhound's Fang"
+  },
+  {
+   "id": "user_count_somber_dragon",
+   "source": "user",
+   "question": "How many somber ancient dragon smithing stones are available in the DLC?",
+   "category": "summary",
+   "expected_entity": "Somber Ancient Dragon Smithing Stone",
+   "expected_intent": "summary"
+  },
+  {
+   "id": "user_mandatory_bosses_base",
+   "source": "user",
+   "question": "What bosses are mandatory to finish the base game?",
+   "category": "summary",
+   "expected_intent": "summary"
+  },
+  {
+   "id": "m3c_loc_messmer",
+   "source": "m3c",
+   "question": "Where do I find Messmer the Impaler?",
+   "category": "location",
+   "expected_entity": "Messmer the Impaler",
+   "expected_intent": "location",
+   "tags": [
+    "bakeoff"
+   ]
+  },
+  {
+   "id": "m3c_followup_ranni",
+   "source": "m3c",
+   "question": "what is the next part?",
+   "history": "User: How do I progress Ranni's questline?\nAssistant: Meet Ranni at Ranni's Rise in the Three Sisters, then follow Blaidd's lead. When you reach Nokron, take the Fingerslayer Blade from the Night's Sacred Ground and bring it back to her.",
+   "category": "quest",
+   "expected_entity": "Ranni the Witch",
+   "expected_intent": "quest",
+   "notes": "Follow-up: the router must resolve 'the next part' from the history.",
+   "tags": [
+    "bakeoff"
+   ]
+  },
+  {
+   "id": "m3c_heaviest_armor",
+   "source": "m3c",
+   "question": "What is the heaviest armor in the game?",
+   "category": "summary",
+   "expected_entity": "",
+   "expected_intent": "summary",
+   "expected_enumerate_group": "Armor",
+   "expected_sort": "weight_desc",
+   "tags": [
+    "bakeoff"
+   ]
+  }
+ ]
+}
