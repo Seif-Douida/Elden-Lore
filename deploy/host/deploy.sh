@@ -67,19 +67,28 @@ else
   finish
 fi
 
-# 5) End to end through Caddy + TLS, from this host.
+# 5) End to end through Caddy + TLS, from this host. Caddy has no healthcheck, and on
+#    a first deploy it gets its certificate seconds after it starts: retry for 90 s.
 DOMAIN="$(env_get API_DOMAIN)"
 CURL_TLS=()
 [[ "$DOMAIN" == "localhost" ]] && CURL_TLS=(--insecure) # rehearsal: Caddy's local CA
-if HEALTH="$(curl -fsS "${CURL_TLS[@]}" --max-time 10 --resolve "$DOMAIN:443:127.0.0.1" \
-  "https://$DOMAIN/health")"; then
-  if [[ "$(json_get ready <<< "$HEALTH")" == "True" ]]; then
-    ok "https://$DOMAIN/health ready"
-  else
-    bad "https://$DOMAIN/health not ready: $HEALTH"
-  fi
+health() {
+  curl -fsS "${CURL_TLS[@]}" --max-time 10 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/health"
+}
+HEALTH=""
+for attempt in $(seq 1 18); do
+  if HEALTH="$(health 2> /dev/null)"; then break; fi
+  HEALTH=""
+  if ((attempt == 1)); then info "waiting for Caddy (certificate), up to 90 s"; fi
+  sleep 5
+done
+if [[ -z "$HEALTH" ]]; then
+  LAST_ERROR="$(health 2>&1 > /dev/null | tail -n 1 || true)" # set -e: curl fails here
+  bad "https://$DOMAIN/health unreachable through Caddy after 90 s ($LAST_ERROR); check DNS, ports 80/443, and: docker compose -p $PROJECT logs caddy"
+elif [[ "$(json_get ready <<< "$HEALTH")" == "True" ]]; then
+  ok "https://$DOMAIN/health ready"
 else
-  bad "https://$DOMAIN/health unreachable through Caddy (certificate not issued yet? DNS?)"
+  bad "https://$DOMAIN/health not ready: $HEALTH"
 fi
 
 compose ps --format 'table {{.Service}}\t{{.Status}}'
