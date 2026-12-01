@@ -50,13 +50,22 @@ class Settings(BaseSettings):
     nvidia_api_key: str | None = Field(default=None, alias="NVIDIA_API_KEY")
     google_api_key: str | None = Field(default=None, alias="GOOGLE_API_KEY")
 
-    # ── Database (Supabase Postgres) ─────────────────────────────────────────
-    # Use the async driver form, e.g.
-    #   postgresql+asyncpg://postgres:[PASSWORD]@db.<ref>.supabase.co:5432/postgres
+    # ── Database (Postgres) ──────────────────────────────────────────────────
+    # Async driver form, e.g. postgresql+asyncpg://elden:elden@127.0.0.1:5433/elden_path
     database_url: str | None = Field(default=None, alias="DATABASE_URL")
 
     # ── Conversation history ─────────────────────────────────────────────────
     history_turns: int = Field(default=6, alias="HISTORY_TURNS")  # recent msgs passed as context
+
+    # ── Abuse + quota protection (api/limits.py) ─────────────────────────────
+    chat_enabled: bool = Field(default=True, alias="CHAT_ENABLED")  # the kill switch
+    chat_per_minute: int = Field(default=5, alias="CHAT_PER_MINUTE")  # per IP
+    chat_per_day: int = Field(default=50, alias="CHAT_PER_DAY")  # per IP, rolling 24 h
+    conversations_per_hour: int = Field(default=20, alias="CONVERSATIONS_PER_HOUR")  # per IP
+    # Global questions/day (~2–3 LLM calls each). Set from the provider's real quota.
+    daily_question_budget: int = Field(default=300, alias="DAILY_QUESTION_BUDGET")
+    # The provider's quota day (Gemini's daily quotas reset at midnight Pacific).
+    budget_timezone: str = Field(default="America/Los_Angeles", alias="BUDGET_TIMEZONE")
 
     # ── Derived helpers ──────────────────────────────────────────────────────
     @property

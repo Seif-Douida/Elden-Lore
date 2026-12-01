@@ -17,8 +17,9 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from api.config import get_settings
+from api.config import Settings, get_settings
 from api.errors import register_exception_handlers
+from api.limits import ChatGate, MemoryBudget
 from api.logging_config import configure_logging, get_logger
 from api.routers import chat as chat_router
 from api.routers import health as health_router
@@ -70,9 +71,19 @@ def _safe_tiers():
         return []
 
 
-def create_app() -> FastAPI:
-    settings = get_settings()
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or get_settings()
     app = FastAPI(title="Elden Ring RAG API", version="1.0.0", lifespan=lifespan)
+
+    # Kill switch + per-IP limits + daily question budget (F5). The budget lives
+    # in Postgres when there is one, so it survives restarts.
+    if settings.database_url:
+        from api.db.budget import PostgresBudget
+
+        budget = PostgresBudget()
+    else:
+        budget = MemoryBudget()
+    app.state.gate = ChatGate.from_settings(settings, budget)
 
     # CORS — permissive in dev, strict allowlist in prod (from settings).
     app.add_middleware(
@@ -85,7 +96,10 @@ def create_app() -> FastAPI:
 
     register_exception_handlers(app)
     app.include_router(health_router.router, tags=["health"])
-    app.include_router(chat_router.router, tags=["chat"])
+    if settings.is_dev:
+        # Stateless /chat: for local poking only. The frontend never calls it, and
+        # in prod it would be an ungated door to the LLM.
+        app.include_router(chat_router.router, tags=["chat"])
     from api.routers import conversations as conversations_router
 
     app.include_router(conversations_router.router)

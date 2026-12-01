@@ -27,12 +27,19 @@ from api.db.models import Base
 
 config = context.config
 
-# Inject the runtime DATABASE_URL so we don't duplicate it in alembic.ini.
-_settings = get_settings()
-if _settings.database_url:
-    config.set_main_option("sqlalchemy.url", _settings.database_url)
+# Which database: an explicitly passed URL wins (tests pass a throwaway DB via
+# `config.attributes["database_url"]`; by hand: `alembic -x url=... upgrade head`),
+# else the runtime DATABASE_URL, so it isn't duplicated in alembic.ini.
+_url = (
+    config.attributes.get("database_url")
+    or context.get_x_argument(as_dictionary=True).get("url")
+    or get_settings().database_url
+)
+if _url:
+    config.set_main_option("sqlalchemy.url", _url.replace("%", "%%"))  # configparser escape
 
-if config.config_file_name is not None:
+# Callers that own logging (pytest) pass configure_logger=False.
+if config.config_file_name is not None and config.attributes.get("configure_logger", True):
     fileConfig(config.config_file_name)
 
 target_metadata = Base.metadata

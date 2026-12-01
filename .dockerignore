@@ -1,25 +1,31 @@
-# Keep the Docker build context small and secret-free.
+# Keep the Docker build context small and secret-free. The image only copies
+# pyproject.toml, uv.lock and backend/ (see Dockerfile).
 .git
+.github
 .venv
 **/__pycache__
 **/*.py[oc]
+.pytest_cache
+.ruff_cache
 
-# Local env / secrets (prod config comes from Cloud Run env vars).
+# Local env / secrets (prod config comes from the runtime environment).
 .env
 .env.*
 !.env.example
 env.yaml
 env.*.yaml
 
-# Large generated data artifacts — not needed in the serving image.
-data_pipeline/data
+# Not part of the server: data pipeline + its artifacts, tests, dev docs.
+data_pipeline
 qdrant_storage
+tests
+dev-docs
 
 # Frontend deploys separately (Vercel).
 frontend
 
-# Dev-only: migrations, evals, docs, scratch outputs.
-alembic
+# Dev-only: evals, docs, scratch outputs. (backend/alembic stays: the image
+# runs its own migrations.)
 backend/eval
 *.md
 router_output.txt

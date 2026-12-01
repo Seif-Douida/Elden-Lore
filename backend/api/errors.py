@@ -16,11 +16,47 @@ from api.logging_config import get_logger
 log = get_logger("api.errors")
 
 
-def _error(status: int, code: str, message: str) -> JSONResponse:
-    return JSONResponse(status_code=status, content={"error": {"code": code, "message": message}})
+class ApiError(Exception):
+    """An expected refusal (bad visitor id, rate limit, budget, kill switch) that
+    reaches the client as `{"error": {"code", "message", **extra}}`. The frontend
+    shows `message` as is, so it is written for the visitor."""
+
+    def __init__(
+        self,
+        status: int,
+        code: str,
+        message: str,
+        headers: dict[str, str] | None = None,
+        extra: dict | None = None,
+    ) -> None:
+        super().__init__(f"{status} {code}: {message}")
+        self.status = status
+        self.code = code
+        self.message = message
+        self.headers = headers
+        self.extra = extra or {}
+
+
+def _error(
+    status: int,
+    code: str,
+    message: str,
+    headers: dict[str, str] | None = None,
+    extra: dict | None = None,
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=status,
+        content={"error": {"code": code, "message": message, **(extra or {})}},
+        headers=headers,
+    )
 
 
 def register_exception_handlers(app: FastAPI) -> None:
+
+    @app.exception_handler(ApiError)
+    async def _api_error(request: Request, exc: ApiError):
+        log.info("refused %s %s: %s", request.method, request.url.path, exc.code)
+        return _error(exc.status, exc.code, exc.message, exc.headers, exc.extra)
 
     @app.exception_handler(RequestValidationError)
     async def _validation(request: Request, exc: RequestValidationError):

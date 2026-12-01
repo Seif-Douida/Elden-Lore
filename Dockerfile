@@ -1,44 +1,40 @@
 # syntax=docker/dockerfile:1
-# Backend image for GCP Cloud Run — CPU-only (no GPU at serving time).
-# Context = repo root (needs pyproject.toml + uv.lock, which live here, not in backend/).
+# Backend API image: CPU-only and torch-free. Queries are embedded with ONNX
+# Runtime (backend/core/embedder.py); the corpus was embedded offline with torch.
+# Context = repo root (needs pyproject.toml + uv.lock, which live here).
 FROM python:3.12-slim
 
-# libgomp1 = OpenMP runtime that torch's CPU wheel loads at import time.
-RUN apt-get update \
- && apt-get install -y --no-install-recommends libgomp1 \
- && rm -rf /var/lib/apt/lists/*
-
-# uv (static binaries from the official image).
-COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /uvx /bin/
+# uv, same version as CI (static binaries from the official image).
+COPY --from=ghcr.io/astral-sh/uv:0.12.19 /uv /uvx /bin/
 
 ENV UV_PROJECT_ENVIRONMENT=/app/.venv \
     UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
     HF_HOME=/app/.cache/huggingface \
-    EMBED_DEVICE=cpu \
     ENVIRONMENT=prod \
     PORT=8080
 
 WORKDIR /app
 
-# 1) Install locked deps EXCEPT torch — the lock pins torch 2.5.1+cu121 (a ~2.5GB
-#    CUDA build, useless on CPU Cloud Run). Then add the matching CPU wheel; the
-#    +cpu tag only exists on the pytorch cpu index, so it can't resolve to CUDA.
+# 1) Server dependencies only. `--no-default-groups` leaves out `dev` and
+#    `pipeline` (torch, sentence-transformers, spaCy…): the same set CI's
+#    `serving` job tests.
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --no-install-package torch \
- && uv pip install --python /app/.venv/bin/python "torch==2.5.1+cpu" \
-      --extra-index-url https://download.pytorch.org/whl/cpu
+RUN uv sync --frozen --no-default-groups
 
-# 2) App code — backend package only (api/ + core/, incl. core/data/gazetteer.json).
-#    The serving path never imports data_pipeline/.
+# 2) App code: backend/ only (api/, core/ incl. core/data/gazetteer.json, and
+#    alembic/ so the image can run its own migrations). The serving path never
+#    imports data_pipeline/.
 COPY backend/ ./backend/
 
-# 3) Pre-bake the bge embedder so the first request doesn't pay a ~400MB download.
-#    Call the venv python directly (NOT `uv run`) so uv doesn't re-sync and drag
-#    the CUDA torch back in.
-RUN /app/.venv/bin/python -c \
-    "from sentence_transformers import SentenceTransformer; SentenceTransformer('BAAI/bge-base-en-v1.5')"
-
+# 3) Pre-bake the pinned ONNX model + tokenizer (~436 MB) so startup never
+#    downloads; then forbid hub access at runtime. Call the venv python directly,
+#    not `uv run` (which would re-sync the default groups).
 WORKDIR /app/backend
-# Cloud Run injects $PORT (default 8080). Bind to it; run uvicorn from the venv.
+RUN /app/.venv/bin/python -c "from core.embedder import ensure_model_files; ensure_model_files()"
+ENV HF_HUB_OFFLINE=1
+
+# uvicorn trusts X-Forwarded-For only from FORWARDED_ALLOW_IPS (default
+# 127.0.0.1); behind a reverse proxy, set it to the proxy's address so rate
+# limits see the visitor's IP.
 CMD ["sh", "-c", "/app/.venv/bin/uvicorn api.main:app --host 0.0.0.0 --port ${PORT:-8080}"]

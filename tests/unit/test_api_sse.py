@@ -2,14 +2,14 @@
 meta → token* → sources → images → done, or a final `error` event.
 
 The app is used WITHOUT its lifespan (no model / Qdrant / LLM is built); the
-pipeline, generator, DB session and repository are replaced with fakes.
+pipeline, generator, DB session and repository are replaced with fakes, and the
+chat gate with a fresh, generous one (limits are tested in test_api_limits.py).
 """
 
 from __future__ import annotations
 
 import logging
 import uuid
-from dataclasses import dataclass
 
 import pytest
 from fastapi.testclient import TestClient
@@ -18,47 +18,20 @@ import api.db.repository as repo
 from api.db.session import get_session
 from api.deps import get_generator, get_pipeline
 from api.main import app
-from core.pipeline import PipelineResult
-from tests.helpers import make_chunk, make_decision, parse_sse
-
-
-class FakePipeline:
-    def __init__(self, fail: bool = False):
-        self.fail = fail
-
-    def run(self, question, history=None, k=8):
-        if self.fail:
-            raise RuntimeError("router tiers exhausted")
-        chunk = make_chunk(
-            "Moonveil",
-            raw_text="Moonveil is a katana found in Gael Tunnel.",
-            image_url="https://img.example/moonveil.png",
-        )
-        return PipelineResult(
-            question=question,
-            decision=make_decision(entity_focus=["Moonveil"]),
-            chunks=[chunk],
-            retrieved=True,
-            timings={"router_ms": 1},
-        )
-
-
-class FakeGenerator:
-    def __init__(self, tokens=("Moonveil ", "is in Gael Tunnel."), fail_after: int | None = None):
-        self.tokens = tokens
-        self.fail_after = fail_after
-
-    def stream(self, result, history=None, trace=None):
-        if trace is not None:
-            trace["model"] = "fake-model"
-        for i, t in enumerate(self.tokens):
-            if self.fail_after is not None and i == self.fail_after:
-                raise RuntimeError("LLM died mid-stream")
-            yield t
+from tests.helpers import (
+    FakeGenerator,
+    FakePipeline,
+    install_fake_conversation_repo,
+    make_gate,
+    parse_sse,
+)
 
 
 @pytest.fixture
-def client():
+def client(monkeypatch):
+    # The module-level app keeps its gate's counters across tests: give every
+    # test its own, so limits never leak between them.
+    monkeypatch.setattr(app.state, "gate", make_gate())
     yield TestClient(app)  # no `with` → lifespan (model/Qdrant/LLM) never runs
     app.dependency_overrides.clear()
 
@@ -101,35 +74,10 @@ def test_chat_rejects_empty_questions(client):
 # ── conversation-aware /conversations/{id}/chat ──────────────────────────────
 
 
-@dataclass
-class FakeConversation:
-    title: str = "Existing chat"
-
-
 @pytest.fixture
 def store(monkeypatch):
     """Replace the repository with an in-memory recorder."""
-    saved: list[dict] = []
-
-    async def get_conversation(db, conv_id, user_id, with_messages=False):
-        return FakeConversation()
-
-    async def get_recent_messages(db, conv_id, limit):
-        return []
-
-    async def add_message(db, conv_id, role, content, sources=None, images=None, tone=None):
-        saved.append({"role": role, "content": content, "sources": sources})
-
-    async def rename_conversation(db, conv_id, user_id, title=None, tone=None):
-        return None
-
-    for name, fn in [
-        ("get_conversation", get_conversation),
-        ("get_recent_messages", get_recent_messages),
-        ("add_message", add_message),
-        ("rename_conversation", rename_conversation),
-    ]:
-        monkeypatch.setattr(repo, name, fn)
+    saved = install_fake_conversation_repo(monkeypatch)
 
     async def no_db():
         yield None
@@ -168,6 +116,25 @@ def test_conversation_generation_failure_keeps_the_partial_answer(client, store)
     assert names(events) == ["meta", "token", "error"]
     assert [m["role"] for m in store] == ["user", "assistant"]
     assert store[1]["content"] == "Moonveil "
+
+
+def test_chat_done_logs_a_visitor_tag_never_the_visitor_id(client, store, caplog):
+    """The visitor id is a bearer secret (it unlocks that visitor's chats)."""
+    from api.auth import visitor_tag
+
+    visitor = "0b5e6f1e-8f3a-4c7e-9a1d-2f4b6c8d0e1f"
+    use(FakePipeline(), FakeGenerator())
+    with caplog.at_level(logging.INFO):
+        client.post(
+            f"/conversations/{uuid.uuid4()}/chat",
+            json={"question": "where is moonveil"},
+            headers={"X-Visitor-Id": visitor},
+        )
+    done = next(r for r in caplog.records if r.getMessage() == "chat.done")
+    assert done.fields["visitor"] == visitor_tag(uuid.UUID(visitor))
+    assert "user_id" not in done.fields
+    logged = " ".join(str(getattr(r, "fields", "")) + r.getMessage() for r in caplog.records)
+    assert visitor not in logged
 
 
 def test_unknown_conversation_is_404(client, store, monkeypatch):

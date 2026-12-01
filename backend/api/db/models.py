@@ -5,18 +5,18 @@ SQLAlchemy 2.0 models — the single source of truth for the schema (Alembic
 generates migrations from these).
 
   conversations 1───* messages
+  daily_usage        (global question budget per quota day)
 
-user_id is nullable for now (auth deferred). A get_current_user dependency
-supplies a stub user today and a real Supabase-JWT user later, with no schema
-change — the column is already here.
+conversations.user_id is the visitor id (api/auth.py: a random UUID v4 per
+browser, no sign-in); every conversation query filters by it.
 """
 
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, Text, func
+from sqlalchemy import Date, DateTime, ForeignKey, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -61,3 +61,16 @@ class Message(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     conversation: Mapped[Conversation] = relationship(back_populates="messages")
+
+
+class DailyUsage(Base):
+    """Questions admitted per provider quota day: the global daily budget that
+    protects the free LLM quota (api/limits.py, api/db/budget.py)."""
+
+    __tablename__ = "daily_usage"
+
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    questions: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
