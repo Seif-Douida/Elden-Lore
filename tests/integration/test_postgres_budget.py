@@ -8,59 +8,21 @@ CI: a postgres service). Each module run creates a throwaway database
 from __future__ import annotations
 
 import asyncio
-import os
-import uuid
 from datetime import date
-from pathlib import Path
 
 import asyncpg
 import pytest
-from alembic.config import Config
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from alembic import command
 from api.db.budget import PostgresBudget
+from tests.integration.pg import alembic_config, plain
 
 pytestmark = pytest.mark.integration
 
-BACKEND = Path(__file__).resolve().parents[2] / "backend"
-# 127.0.0.1, not localhost: on Windows `localhost` tries IPv6 first and each
-# connection waits for that to fail (40 s vs 4 s for this module).
-TEST_URL = os.getenv(
-    "TEST_DATABASE_URL", "postgresql+asyncpg://elden:elden@127.0.0.1:5433/postgres"
-)
-DAY = date(2026, 11, 30)
-
-
-async def _admin(sql: str) -> None:
-    conn = await asyncpg.connect(TEST_URL.replace("postgresql+asyncpg://", "postgresql://"))
-    try:
-        await conn.execute(sql)
-    finally:
-        await conn.close()
-
-
-def alembic_config(url: str) -> Config:
-    cfg = Config(str(BACKEND / "alembic.ini"))
-    cfg.attributes["database_url"] = url  # wins over settings / .env
-    cfg.attributes["configure_logger"] = False  # keep pytest's logging intact
-    return cfg
-
-
-@pytest.fixture(scope="module")
-def db_url():
-    name = f"elden_test_{uuid.uuid4().hex[:8]}"
-    asyncio.run(_admin(f'CREATE DATABASE "{name}"'))
-    url = TEST_URL.rsplit("/", 1)[0] + f"/{name}"
-    try:
-        command.upgrade(alembic_config(url), "head")
-        yield url
-    finally:
-        asyncio.run(_admin(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
-
 
 async def _tables(url: str) -> set[str]:
-    conn = await asyncpg.connect(url.replace("postgresql+asyncpg://", "postgresql://"))
+    conn = await asyncpg.connect(plain(url))
     try:
         rows = await conn.fetch("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
         return {r["tablename"] for r in rows}

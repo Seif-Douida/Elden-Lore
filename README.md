@@ -68,7 +68,7 @@ Question
 | **Embeddings** | `BAAI/bge-base-en-v1.5` (768-dim), query-prefixed · corpus embedded with sentence-transformers on GPU · queries embedded with **ONNX Runtime** (no torch in the server), parity-tested against the torch vectors |
 | **LLM** | Google **Gemma 4** (primary) with NVIDIA NIM cross-provider fallback |
 | **Persistence** | Postgres (conversation history + the daily question budget) |
-| **Deploy** | Frontend → Vercel · Backend, Qdrant and Postgres → one Oracle Cloud VM (migration in progress) |
+| **Deploy** | Frontend → Vercel · Backend, Qdrant and Postgres → one Oracle Cloud VM (arm64) behind Caddy, from CI-built images; backups, restore drill, uptime + canary checks — see the [operations runbook](deploy/README.md) (migration in progress) |
 | **Corpus** | Fextralife Elden Ring wiki (base game + Shadow of the Erdtree) — ~39k chunks |
 
 ### The LLM tier chain
@@ -150,6 +150,8 @@ backend/
   core/   router · entity_resolver · retriever · llm · pipeline · generate · prompts
 data_pipeline/
   discover · scrape · chunker · embed · upload   (offline corpus build)
+deploy/
+  compose stack · Caddy · host scripts · canary  (production, see deploy/README.md)
 frontend/
   app · components (ChatView, Message, Sidebar, VoiceToggle) · lib (SSE + typewriter)
 ```

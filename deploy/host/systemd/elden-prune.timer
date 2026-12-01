@@ -1,0 +1,10 @@
+[Unit]
+Description=Elden Path: nightly retention, 12:45 UTC (after the backup)
+
+[Timer]
+OnCalendar=*-*-* 12:45:00 UTC
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

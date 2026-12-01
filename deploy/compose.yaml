@@ -1,0 +1,142 @@
+# deploy/compose.yaml — Elden Path production stack.
+#
+# One Oracle A1 VM (aarch64), shared with another project: everything here lives
+# in its own compose project, network and volumes, and is memory-capped so it
+# can't starve its neighbour. Only Caddy publishes ports to the internet.
+#
+# Run through deploy/host/deploy.sh, which passes `--env-file /opt/elden-path/.env`
+# (the only place secrets live). By hand, from this directory:
+#   docker compose --env-file /opt/elden-path/.env up -d --wait
+
+name: elden-path
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-api-image: &api-image ghcr.io/seif-douida/elden-path-api:${API_TAG:?set API_TAG}
+
+x-database-url: &database-url postgresql+asyncpg://elden:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/elden_path
+
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp" # HTTP/3
+    environment:
+      API_DOMAIN: ${API_DOMAIN:?set API_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data # certificates: keep this volume
+      - caddy_config:/config
+    depends_on:
+      - api
+    mem_limit: 128m
+    logging: *logging
+    networks: [elden]
+
+  api:
+    image: *api-image
+    restart: unless-stopped
+    env_file:
+      - ${ELDEN_ENV_FILE:-/opt/elden-path/.env}
+    environment:
+      ENVIRONMENT: prod
+      QDRANT_HOST: qdrant
+      QDRANT_PORT: "6333"
+      DATABASE_URL: *database-url
+      # uvicorn rewrites the client address from X-Forwarded-For only for trusted
+      # proxies. "*" is safe ONLY because this container publishes no port: the
+      # sole client is Caddy, which overwrites any X-Forwarded-For a visitor sends.
+      # The rate limits key on that address.
+      FORWARDED_ALLOW_IPS: "*"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      qdrant:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - /app/.venv/bin/python
+        - -c
+        - >-
+          import json, sys, urllib.request;
+          r = json.load(urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3));
+          sys.exit(0 if r.get('ready') else 1)
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 120s # model load + warm-up
+    mem_limit: 1536m
+    logging: *logging
+    networks: [elden]
+
+  migrate:
+    # Same image, runs `alembic upgrade head` to completion before the api starts.
+    image: *api-image
+    command: ["/app/.venv/bin/alembic", "upgrade", "head"]
+    environment:
+      DATABASE_URL: *database-url
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    mem_limit: 256m
+    logging: *logging
+    networks: [elden]
+
+  qdrant:
+    image: qdrant/qdrant:v1.16.1 # same version as local dev (snapshots must match)
+    restart: unless-stopped
+    stop_signal: SIGTERM
+    stop_grace_period: 120s # clean optimizer shutdown; never `docker rm -f` it
+    ports:
+      - "127.0.0.1:6333:6333" # host-only: snapshot restore/backup admin
+    environment:
+      QDRANT__LOG_LEVEL: INFO
+      QDRANT__STORAGE__OPTIMIZERS__MAX_OPTIMIZATION_THREADS: "1"
+    volumes:
+      - qdrant_storage:/qdrant/storage # named volume
+    healthcheck:
+      # The image has no curl/wget: check the port with bash's /dev/tcp.
+      test: ["CMD-SHELL", "bash -c ':> /dev/tcp/127.0.0.1/6333' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    mem_limit: 1536m
+    logging: *logging
+    networks: [elden]
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: elden
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: elden_path
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U elden -d elden_path"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    mem_limit: 384m
+    logging: *logging
+    networks: [elden]
+
+networks:
+  elden: {}
+
+volumes:
+  caddy_data:
+  caddy_config:
+  qdrant_storage:
+  pg_data:

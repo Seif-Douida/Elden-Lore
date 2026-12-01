@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import time
 from dataclasses import dataclass
 
 from dotenv import load_dotenv
@@ -199,6 +200,18 @@ class Retriever:
         text = f"{QUERY_INSTRUCTION} {query}"
         vec = self._model.encode(text, normalize_embeddings=True)
         return vec.tolist()
+
+    def warm_up(self) -> dict[str, int]:
+        """Pay the cold-start costs (first ONNX inference, cold Qdrant pages) once,
+        before the first visitor does. Returns the time each step took."""
+        t0 = time.perf_counter()
+        vector = self.embed_query("warm up")
+        t1 = time.perf_counter()
+        self._client.query_points(
+            collection_name=self._collection, query=vector, limit=1, with_payload=False
+        )
+        t2 = time.perf_counter()
+        return {"embed_ms": int((t1 - t0) * 1000), "qdrant_ms": int((t2 - t1) * 1000)}
 
     # ── filter builder ───────────────────────────────────────────────────────
     def _build_filter(self, entities, category, chunk_type, doc_type, facets=None):

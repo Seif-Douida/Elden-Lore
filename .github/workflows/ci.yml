@@ -39,8 +39,8 @@ jobs:
       - run: uv sync --frozen $UV_SKIP_GPU
       - name: Ruff (lint + format, all Python code)
         run: |
-          uv run ruff check backend data_pipeline tests
-          uv run ruff format --check backend data_pipeline tests
+          uv run ruff check backend data_pipeline tests deploy
+          uv run ruff format --check backend data_pipeline tests deploy
       - run: uv run pytest
 
   integration:

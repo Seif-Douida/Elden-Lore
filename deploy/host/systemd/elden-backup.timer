@@ -1,0 +1,10 @@
+[Unit]
+Description=Elden Path: nightly backup, 12:30 UTC (outside the neighbour project's night jobs)
+
+[Timer]
+OnCalendar=*-*-* 12:30:00 UTC
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

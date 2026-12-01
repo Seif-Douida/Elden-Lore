@@ -1,0 +1,73 @@
+name: Uptime
+
+# External check every 15 minutes: the API must answer /health with ready=true
+# and the website must return 200. A failure opens ONE issue labelled `uptime`
+# (GitHub notifies the owner); the next green run closes it.
+# Inert until the repo variables API_URL and FRONTEND_URL are set.
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: vars.API_URL != '' && vars.FRONTEND_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Probe
+        id: probe
+        continue-on-error: true
+        env:
+          API_URL: ${{ vars.API_URL }}
+          FRONTEND_URL: ${{ vars.FRONTEND_URL }}
+        run: |
+          problems=""
+          if health="$(curl -fsS --max-time 20 --retry 2 --retry-delay 15 --retry-all-errors "$API_URL/health")"; then
+            if ! python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("ready") else 1)' <<< "$health"; then
+              problems+="API $API_URL/health answers but is not ready: $health. "
+            fi
+          else
+            problems+="API $API_URL/health is unreachable. "
+          fi
+          code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 --retry 2 --retry-delay 15 "$FRONTEND_URL" || true)"
+          if [ "$code" != 200 ]; then problems+="Website $FRONTEND_URL returned HTTP $code. "; fi
+          echo "problems=$problems" >> "$GITHUB_OUTPUT"
+          echo "${problems:-all good}"
+          [ -z "$problems" ]
+
+      - name: Open an incident issue
+        if: steps.probe.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROBLEMS: ${{ steps.probe.outputs.problems }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh label create uptime --color B60205 --description "Uptime check failing" --force -R "$GITHUB_REPOSITORY"
+          open="$(gh issue list -R "$GITHUB_REPOSITORY" --label uptime --state open --json number --jq '.[0].number')"
+          if [ -z "$open" ]; then
+            gh issue create -R "$GITHUB_REPOSITORY" --label uptime --title "Uptime: Elden Path is down" \
+              --body "$(printf '%s\n\nFirst failing run: %s\n\nRunbook: deploy/README.md (Troubleshooting).' "$PROBLEMS" "$RUN_URL")"
+          else
+            echo "Issue #$open is already open."
+          fi
+          exit 1
+
+      - name: Close recovered incidents
+        if: steps.probe.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          for n in $(gh issue list -R "$GITHUB_REPOSITORY" --label uptime --state open --json number --jq '.[].number'); do
+            gh issue close "$n" -R "$GITHUB_REPOSITORY" --comment "Recovered: $(date -u +%FT%TZ) ($RUN_URL)"
+          done
