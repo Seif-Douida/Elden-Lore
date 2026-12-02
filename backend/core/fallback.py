@@ -16,12 +16,16 @@ generator share it):
     unavailable / timeout / connection   skip for `cooldown_s` (default 60 s)
     per-minute 429                       skip for the provider's retryDelay (else cooldown)
     per-day 429                          skip until the quota day resets (midnight, Los Angeles)
+    404 / 410 (model retired or renamed) skip for GONE_COOLDOWN_S, and stay listed in
+                                         `gone()` (/health `llm_gone`) until the model answers
+                                         again: the uptime watcher opens a `models` issue
 When every tier is cooling down they are tried anyway (cooldowns save latency, they are not
 bans) — except tiers out of daily quota.
 
-LOCKED (unchanged): only retryable errors fall back. A 400/401/403 or a bad response raises
-immediately — it would fail on every tier. A tier marked `fallback_on_any_error` (a beta
-endpoint used as an accelerator, e.g. the Decisions API) is the one exception.
+LOCKED: only retryable errors and gone models fall back (gone: maintainer's call
+2026-12-02). A 400/401/403 or a bad response raises immediately — it would fail on every
+tier. A tier marked `fallback_on_any_error` (a beta endpoint used as an accelerator, e.g.
+the Decisions API) is the one exception.
 """
 
 from __future__ import annotations
@@ -41,6 +45,8 @@ from zoneinfo import ZoneInfo
 log = logging.getLogger("core.fallback")
 
 DEFAULT_COOLDOWN_S = 60.0
+# A gone model is re-probed hourly, so a 404 that was a provider glitch heals by itself.
+GONE_COOLDOWN_S = 3600.0
 QUOTA_TZ = "America/Los_Angeles"  # Google's free-tier quota day (also our BUDGET_TIMEZONE)
 
 
@@ -93,6 +99,8 @@ def classify(exc: BaseException, cooldown_s: float = DEFAULT_COOLDOWN_S):
     if any(isinstance(e, (TimeoutError, httpx.TimeoutException)) for e in excs):
         return ("timeout", cooldown_s)
     code = _code(excs)
+    if code in (404, 410):  # measured 2026-12-02: retired/unknown model ids answer 404
+        return ("gone", GONE_COOLDOWN_S)
     if code == 429 or any(isinstance(e, ProviderRateLimitError) for e in excs):
         text = " ".join(str(e) for e in excs)
         if "PerDay" in text:
@@ -125,6 +133,9 @@ class TierHealth:
     ) -> None:
         self._clock, self._now, self._tz = clock, now, ZoneInfo(quota_tz)
         self._blocked: dict[str, tuple[float, str]] = {}
+        # Models that answered 404/410, kept past their block until one answers again:
+        # name -> first failure time (UTC). Only the time, never the provider's error text.
+        self._gone: dict[str, str] = {}
         self._lock = threading.Lock()
 
     def _until_quota_reset(self) -> float:
@@ -136,10 +147,14 @@ class TierHealth:
         seconds = self._until_quota_reset() if cooldown_s is None else cooldown_s
         with self._lock:
             self._blocked[name] = (self._clock() + seconds, kind)
+            if kind == "gone":
+                since = self._now().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+                self._gone.setdefault(name, since)
 
     def record_success(self, name: str) -> None:
         with self._lock:
             self._blocked.pop(name, None)
+            self._gone.pop(name, None)
 
     def blocked(self, name: str) -> str | None:
         with self._lock:
@@ -159,6 +174,11 @@ class TierHealth:
                 for n, (u, k) in self._blocked.items()
                 if u > now
             }
+
+    def gone(self) -> dict[str, dict]:
+        """Models that answered 404/410 and haven't answered since: {name: {"since"}}."""
+        with self._lock:
+            return {n: {"since": s} for n, s in self._gone.items()}
 
 
 HEALTH = TierHealth()

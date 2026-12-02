@@ -1,7 +1,8 @@
 """Tier fallback with failure memory (core/fallback.py). No network: tiers are fakes.
 
-LOCKED (unchanged): fall back only on retryable errors (rate limit / server / timeout /
-connection), never on 400/auth or a bad response.
+LOCKED: fall back only on retryable errors (rate limit / server / timeout / connection)
+or a model that is gone (404/410: retired or renamed; maintainer's call 2026-12-02),
+never on 400/auth or a bad response.
 """
 
 from __future__ import annotations
@@ -109,6 +110,18 @@ def test_bad_requests_and_bad_responses_are_not_retryable(exc):
     assert fb.classify(exc, cooldown_s=60) is None
 
 
+def not_found(code=404):
+    # Measured 2026-12-02: a retired or unknown model id answers 404 NOT_FOUND
+    # ("models/gemini-1.5-flash is not found for API version v1beta ...").
+    return ClientError(code, {"error": {"code": code, "message": "not found", "status": "X"}})
+
+
+@pytest.mark.parametrize("code", [404, 410])
+def test_a_retired_model_is_gone_for_an_hour(code):
+    assert fb.classify(not_found(code), cooldown_s=60) == ("gone", fb.GONE_COOLDOWN_S)
+    assert fb.GONE_COOLDOWN_S == 3600
+
+
 # ── invoke ───────────────────────────────────────────────────────────────────
 
 
@@ -157,6 +170,51 @@ def test_a_bad_request_raises_without_falling_back():
     with pytest.raises(ValueError):
         chain(("a", Target(exc=ValueError("bad schema"))), ("b", b)).invoke("q")
     assert b.calls == 0
+
+
+def test_a_retired_model_falls_over_and_is_listed_as_gone():
+    h, clock = health()
+    a, b = Target(exc=not_found()), Target(result="from b")
+    c = chain(("a", a), ("b", b), h=h)
+
+    assert c.invoke("q") == "from b"
+    assert h.blocked("a") == "gone"
+    assert h.gone() == {"a": {"since": "2026-12-01T20:00:00Z"}}
+
+    clock.advance(fb.GONE_COOLDOWN_S - 1)
+    c.invoke("q")
+    assert a.calls == 1  # skipped for the hour
+    clock.advance(2)
+    c.invoke("q")
+    assert a.calls == 2  # re-probed once the hour is over
+
+
+def test_gone_keeps_the_first_failure_time_while_the_model_stays_gone():
+    now = [NOON_PST]
+    h = fb.TierHealth(clock=Clock(), now=lambda: now[0])
+    h.record_failure("a", "gone", 3600)
+    now[0] = datetime(2026, 12, 1, 21, 0, tzinfo=UTC)
+    h.record_failure("a", "gone", 3600)
+    assert h.gone() == {"a": {"since": "2026-12-01T20:00:00Z"}}
+
+
+def test_a_gone_model_that_answers_again_is_no_longer_listed():
+    h, _ = health()
+    h.record_failure("a", "gone", 3600)
+    h.record_failure("b", "unavailable", 60)  # other kinds never show up as gone
+    assert set(h.gone()) == {"a"}
+    h.record_success("a")
+    assert h.gone() == {} and h.blocked("a") is None
+
+
+def test_a_gone_model_stays_listed_after_its_hour_runs_out():
+    """The block ends (the model is re-probed) but the record stays until it answers,
+    so the twice-daily watcher still sees it."""
+    h, clock = health()
+    h.record_failure("a", "gone", 3600)
+    clock.advance(3601)
+    assert h.blocked("a") is None
+    assert "a" in h.gone()
 
 
 def test_a_tier_past_its_deadline_is_abandoned_for_the_next():

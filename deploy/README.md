@@ -13,7 +13,7 @@ directory, except one secrets file that never leaves the VM.
 | Conversations + daily budget | Postgres 16 | not published |
 | Secrets | `/opt/elden-path/.env` (mode 600) | template: `env.example` |
 | Backups | OCI Object Storage `elden-path-backups` | `pg/` nightly, `corpus/` per corpus version; no keys on the VM |
-| Watchers | GitHub Actions | `uptime.yml` (05:43 + 17:43 UTC), `canary.yml` (13:17 UTC), issues labelled `uptime` / `canary`; GitHub runs schedules best effort (late or skipped under load) |
+| Watchers | GitHub Actions | `uptime.yml` (05:43 + 17:43 UTC), `canary.yml` (13:17 UTC), issues labelled `uptime` / `canary` / `models` (a configured LLM retired); GitHub runs schedules best effort (late or skipped under load) |
 
 Layout on the VM: `/opt/elden-path/{repo/, .env, backups/, last-good}`. Memory caps keep the stack
 under ~3.5 GB; all host scripts print a PASS/FAIL summary and exit non-zero on failure.
@@ -130,10 +130,18 @@ Each step prints PASS/FAIL; don't continue past a FAIL.
   blocks the API on purpose.
 - **Answers slow or failing**: `curl -s https://api.eldenpath.seifdouida.me/health` →
   `llm_cooling` lists the models being skipped after a failure, why (`unavailable`, `timeout`,
-  `rate_limited`, `quota_day`) and the seconds left; `docker compose -p elden-path logs api |
-  grep llm.fallback` shows each fallback. To change the model order, set `GEN_TIER_ORDER` /
+  `rate_limited`, `quota_day`, `gone`) and the seconds left; `docker compose -p elden-path logs
+  api | grep llm.fallback` shows each fallback. To change the model order, set `GEN_TIER_ORDER` /
   `ROUTER_TIER_ORDER` in `/opt/elden-path/.env` (comma-separated model ids), then
   `deploy/host/deploy.sh <current sha>`.
+- **A `models` issue is open**: Google answered 404/410 for a configured model (retired or
+  renamed). The API skips it for the next one and retries it hourly, so the site keeps answering;
+  `/health` → `llm_gone` lists it until it answers again or the API restarts. The issue body
+  (`deploy/checks/models_report.py`, from `/health/models`) lists the models Google offers that
+  aren't configured, and the fix: new `GEN_TIER_ORDER` / `ROUTER_TIER_ORDER` / `DECISION_MODEL` in
+  `.env`, redeploy, then the same change to the defaults in `backend/core/llm.py`. It closes on
+  the next uptime run where nothing is gone. Detection needs traffic: the daily canary provides
+  it.
 - **Visitors all share one rate limit**: Caddy's access log must show public client IPs
   (`docker compose -p elden-path logs caddy | grep remote_ip`).
 - **Backups fail with an auth error**: the dynamic group / policy (step 1), `OCI_NAMESPACE` and
