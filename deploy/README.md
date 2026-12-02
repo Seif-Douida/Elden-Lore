@@ -106,11 +106,13 @@ Each step prints PASS/FAIL; don't continue past a FAIL.
 6. **Corpus**: copy the snapshot to `/opt/elden-path/backups/` (`scp`; on a slow uplink an
    interrupted copy resumes with `sftp` → `reput <local> <remote>`), then
    `deploy/host/restore-corpus.sh /opt/elden-path/backups/<file>` (checks sha256, points,
-   dimension, a search), then copy it to the bucket, where the restore drill finds it:
+   dimension, a search, and waits up to 10 min while Qdrant re-optimizes: status yellow → green),
+   then copy it to the bucket, where the restore drill finds it:
 
    ```bash
    bash -c 'source /opt/elden-path/repo/deploy/host/lib.sh; rclone copy "/backups/<file>" "$(remote)/corpus/" && rclone lsf "$(remote)/corpus/"'
    ```
+
 7. **Check from outside**: `python deploy/checks/canary.py https://api.eldenpath.seifdouida.me`.
 8. **Website**: Vercel → `NEXT_PUBLIC_API_URL=https://api.eldenpath.seifdouida.me` (Production),
    add the domain `eldenpath.seifdouida.me` (CNAME at Hostinger as Vercel shows), redeploy.

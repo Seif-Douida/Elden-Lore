@@ -39,3 +39,6 @@ frontend/CLAUDE.md
 frontend/AGENTS.md
 .claude/settings.local.json
 
+
+# Playwright MCP browser output (screenshots, snapshots) from agent sessions
+.playwright-mcp/

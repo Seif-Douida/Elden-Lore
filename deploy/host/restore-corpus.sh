@@ -74,7 +74,18 @@ DIM="$(json_get result.config.params.vectors.size <<< "$INFO")"
 STATUS="$(json_get result.status <<< "$INFO")"
 if [[ "$POINTS" == "$EXPECTED_POINTS" ]]; then ok "points $POINTS"; else bad "points $POINTS, manifest says $EXPECTED_POINTS"; fi
 if [[ "$DIM" == "$EXPECTED_DIM" ]]; then ok "vector size $DIM"; else bad "vector size $DIM, manifest says $EXPECTED_DIM"; fi
-if [[ "$STATUS" == "green" ]]; then ok "status green"; else bad "status $STATUS"; fi
+# Right after a restore Qdrant re-optimizes the segments: "yellow" (search already works)
+# for a few minutes on the VM. Wait for green, up to 10 min; any other status fails now.
+WAITED=0
+while [[ "$STATUS" == "yellow" ]] && ((WAITED < 600)); do
+  if ((WAITED == 0)); then info "status yellow (optimizing after the restore): waiting for green, up to 10 min"; fi
+  sleep 10
+  WAITED=$((WAITED + 10))
+  STATUS="$(curl -fsS --max-time 10 "$QDRANT_URL/collections/$COLLECTION" | json_get result.status 2> /dev/null || echo unreachable)"
+done
+AFTER=""
+((WAITED)) && AFTER=" after $WAITED s"
+if [[ "$STATUS" == "green" ]]; then ok "status green$AFTER"; else bad "status $STATUS$AFTER"; fi
 
 # 5) Search works: a stored vector must find its own point first.
 PROBE="$(curl -fsS --max-time 10 -X POST "$QDRANT_URL/collections/$COLLECTION/points/scroll" \
