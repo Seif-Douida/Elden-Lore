@@ -49,7 +49,7 @@ in `/opt/elden-path/.env`, then `deploy/host/deploy.sh <current sha>`. The daily
 | Date | Where | Result | Recovery time |
 | --- | --- | --- | --- |
 | 2026-12-01 | local rehearsal (WSL, local directory as offsite) | PASS | 20 s (Postgres 3 s, corpus 15 s) |
-| *pending* | VM, OCI Object Storage | | |
+| 2026-12-02 | VM, OCI Object Storage | PASS | 70 s (Postgres 3 s, corpus 66 s) |
 
 Check timers and the last runs: `systemctl list-timers 'elden-*'`, `journalctl -u elden-backup -n 50`.
 A failed backup only shows there for now (no alert yet).
