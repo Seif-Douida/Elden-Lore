@@ -7,7 +7,7 @@ name: Canary
 
 on:
   schedule:
-    - cron: "0 13 * * *" # 13:00 UTC, after the VM's backup/retention timers
+    - cron: "17 13 * * *" # 13:17 UTC: after the VM's backup/retention timers, off the :00 mark
   workflow_dispatch:
 
 permissions:
