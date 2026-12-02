@@ -1,23 +1,24 @@
 # Elden Path — an Elden Ring lore & guide chatbot (RAG)
 
-A retrieval-augmented chatbot that answers questions about **Elden Ring** and the **Shadow of the Erdtree** DLC — lore, boss strategies, item locations, questlines, weapon stats, and "how many / which is the best" relational queries — grounded in the community wiki so it doesn't hallucinate.
+A retrieval-augmented chatbot that answers questions about **Elden Ring** and the **Shadow of the Erdtree** DLC — lore, boss strategies, item locations, questlines, weapon stats, and "how many / which is the best" relational queries — answered from the community wiki rather than the model's memory.
 
 > **Live demo:** [eldenpath.seifdouida.me](https://eldenpath.seifdouida.me)
 
-Ask it *"How do I access the DLC?"*, *"What is the heaviest armor set?"*, *"Give me the stats of the Bloodhound's Fang"*, *"Who is Radahn?"*, or even *"How many weapons are there?"* — and it answers from the wiki, in-character, with the relevant item/boss images shown alongside.
+Ask it *"How do I access the DLC?"*, *"What is the heaviest armor set?"*, *"Give me the stats of the Bloodhound's Fang"*, *"Who is Radahn?"*, or even *"How many weapons are there?"* — and it answers from the wiki, with the item or boss pictures shown above the answer.
 
 ---
 
 ## Features
 
-- **Grounded answers, not hallucinations** — every factual claim is grounded in retrieved wiki passages; when the wiki doesn't cover something, it says so instead of inventing.
-- **Relational & counting queries** — *"how many talismans"*, *"heaviest armor"*, *"cheapest sorcery"*, *"weapons that scale with Dex"*, *"the 9 legendary armaments"*. These are answered by **aggregating structured metadata**
-- **Typo & phonetic tolerance** — *"Melania"* → Malenia, *"moon light greatsword"* → Dark Moon Greatsword, via a fuzzy + phonetic (Metaphone) entity resolver over a wiki gazetteer.
-- **Two tones** — a **Scholar** voice (precise, grounded) and an optional **Cryptic** voice
+- **Answers from the wiki only** — the answer prompt allows only facts from the retrieved wiki passages and tells the model to name what's missing rather than guess. Answers aren't graded automatically yet (see [Evaluation runs](#evaluation-runs)).
+- **Relational & counting queries** — *"how many talismans"*, *"heaviest armor"*, *"cheapest sorcery"*, *"weapons that scale with Dex"*, *"the 9 legendary armaments"*. These skip vector search: counts, lists and rankings are built from structured fields stored with every passage (weapon type, scaling, weight, FP cost, DLC), so a count is exact for what the corpus holds.
+- **Typo & phonetic tolerance** — *"Melania"* → Malenia, *"rikard"* → Rykard, *"bloodhound fang"* → Bloodhound's Fang, via a fuzzy + phonetic (Metaphone) entity resolver over 4,872 names from the wiki. When several names fit, the router picks one.
+- **Two voices** — **Scholar** (the default: clear and practical) and **Cryptic** (atmospheric lore telling that connects the wiki's fragments, without roleplay), switchable for each question. Both take their facts only from the retrieved passages.
 - **Multi-turn follow-ups** — *"How do I reach Rykard?"* → *"What does he drop?"* resolves the referent from conversation history.
 - **Auto-displayed images** — the relevant item/boss/location art is selected and shown with each answer.
 - **Streaming responses** — token streaming over SSE with a typewriter reveal.
-- **Guardrails** — off-topic requests and attempts are deflected in-character.
+- **Stays on Elden Ring** — greetings and small talk get a short reply that points back to the game; questions go through retrieval and are answered from what it finds. When retrieval finds nothing, a fixed reply asks for a specific boss, item, place or NPC instead of letting the model guess.
+- **Desktop and phone** — the first screen offers example questions; on a phone the chat list slides in from the side; deleting a chat asks first.
 - **Private history, no sign-in** — each browser gets a random anonymous ID and sees only its own conversations.
 - **Abuse & quota protection** — per-IP rate limits, a global daily question budget that survives restarts (it protects the free LLM quota), and a kill switch; refusals happen before anything is saved.
 
@@ -69,7 +70,7 @@ Question
 | **LLM** | Google **Gemini Flash-Lite** first, then other Gemini and Gemma 4 models (free tier); **Gemini Decision 1** for entity disambiguation |
 | **Persistence** | Postgres (conversation history + the daily question budget) |
 | **Deploy** | Frontend → Vercel · Backend, Qdrant and Postgres → one Oracle Cloud VM (arm64) behind Caddy, from CI-built images; backups, restore drill, uptime + canary checks — see the [operations runbook](deploy/README.md) |
-| **Corpus** | Fextralife Elden Ring wiki (base game + Shadow of the Erdtree) — ~39k chunks |
+| **Corpus** | Fextralife Elden Ring wiki (base game + Shadow of the Erdtree) — 39,473 passages from 4,452 pages, scraped 10 July 2026 |
 
 ### The LLM tier chain
 
@@ -174,7 +175,7 @@ section-level relevance labels (Recall@k, nDCG) are the next evaluation mileston
 
 ## Run it locally
 
-You need **[uv](https://docs.astral.sh/uv/)** (Python), **Node 20+**, **Docker** (for Qdrant + Postgres), and a **free [Google AI Studio API key](https://aistudio.google.com/apikey)** (for Gemini and Gemma).
+You need **[uv](https://docs.astral.sh/uv/)** (Python), **Node 20.9+**, **Docker** (for Qdrant + Postgres), and a **free [Google AI Studio API key](https://aistudio.google.com/apikey)** (for Gemini and Gemma).
 
 ### 1. Clone & configure
 
@@ -182,30 +183,37 @@ You need **[uv](https://docs.astral.sh/uv/)** (Python), **Node 20+**, **Docker**
 git clone https://github.com/Seif-Douida/Elden-Lore.git
 cd Elden-Lore
 cp .env.example .env      # then fill in GOOGLE_API_KEY (minimum)
+uv sync --no-default-groups   # the app only (about 230 MB)
 ```
+
+Plain `uv sync` also installs the offline data pipeline (torch with CUDA, spaCy…), several GB you
+only need to rebuild the corpus. The `--no-sync` in the commands below stops `uv run` from
+installing it anyway.
 
 ### 2. Start Qdrant + Postgres, create the schema
 
 ```bash
 docker compose up -d                  # Qdrant on 6333, Postgres on 127.0.0.1:5433
-cd backend && uv run alembic upgrade head && cd ..
+cd backend && uv run --no-sync alembic upgrade head && cd ..
 ```
 
-`uv sync` installs everything, including the offline data pipeline (torch, spaCy…). The API server alone needs only `uv sync --no-default-groups`.
+### 3. Load the corpus
 
-### 3. Load the corpus — pick ONE (both skip the whole scrape→chunk→embed pipeline)
-
-The full data pipeline (scrape the wiki, chunk, GPU-embed ~39k chunks) takes a while and needs a GPU. **For testing, don't run it** — load the prebuilt corpus instead:
-
-**Qdrant snapshot**
-Download the snapshot ([Google Drive](https://drive.google.com/file/d/1HvlmUeuHTYjRY25N2NBZF7gF2jzFEspH/view?usp=sharing)) and restore it into your local Qdrant:
+The full data pipeline (scrape the wiki, chunk, GPU-embed ~39k passages) takes hours and needs a
+GPU. To run the app, restore the prebuilt Qdrant snapshot instead. Download
+`elden_ring-embeddings_v2.snapshot` ([Google Drive](https://drive.google.com/file/d/1HvlmUeuHTYjRY25N2NBZF7gF2jzFEspH/view?usp=sharing), 243 MB),
+check that its SHA-256 matches the one in [`deploy/corpus.json`](deploy/corpus.json), then upload
+it into your local Qdrant:
 
 ```bash
-curl.exe -X POST "http://localhost:6333/collections/elden_ring/snapshots/upload?priority=snapshot" \
+sha256sum elden_ring-embeddings_v2.snapshot   # macOS: shasum -a 256 · PowerShell: Get-FileHash
+curl -X POST "http://localhost:6333/collections/elden_ring/snapshots/upload?priority=snapshot" \
   -H "Content-Type: multipart/form-data" \
-  -F "snapshot=@elden_ring.snapshot"
+  -F "snapshot=@elden_ring-embeddings_v2.snapshot"
 ```
 
+In Windows PowerShell, type `curl.exe` (plain `curl` is a different command there) and put the
+command on one line.
 
 > The **backend** downloads a pinned ~436 MB ONNX export of `bge-base` on first run to embed *your queries* — this is automatic and runs fine on CPU (no torch needed).
 
@@ -213,7 +221,7 @@ curl.exe -X POST "http://localhost:6333/collections/elden_ring/snapshots/upload?
 
 ```bash
 cd backend
-uv run uvicorn api.main:app --reload --port 3000
+uv run --no-sync uvicorn api.main:app --reload --port 3000
 ```
 
 ### 5. Start the frontend (port 3001)
@@ -224,9 +232,8 @@ npm install
 npm run dev -- -p 3001
 ```
 
-Open **http://localhost:3001** and ask away. (`frontend/.env.local` should have `NEXT_PUBLIC_API_URL=http://localhost:3000`.)
-
-
+Open **http://localhost:3001** and ask away. The site calls the API at `http://localhost:3000` by
+default; to use another address, set `NEXT_PUBLIC_API_URL` in `frontend/.env.local`.
 
 ---
 
@@ -234,23 +241,30 @@ Open **http://localhost:3001** and ask away. (`frontend/.env.local` should have 
 
 ```
 backend/
-  api/    FastAPI app · routers · config · auth · db
-  core/   router · entity_resolver · retriever · llm · pipeline · generate · prompts
+  api/    FastAPI app · routers · config · auth (visitor id) · limits · db
+  core/   router · entity_resolver · retriever · embedder (ONNX) · llm · fallback · decisions
+          pipeline · generate · prompts
+  eval/   frozen question set · committed runs + ledger · embedder parity report
 data_pipeline/
   discover · scrape · chunker · embed · upload   (offline corpus build)
 deploy/
   compose stack · Caddy · host scripts · canary  (production, see deploy/README.md)
 frontend/
-  app · components (ChatView, Message, Sidebar, VoiceToggle) · lib (SSE + typewriter)
+  app · components (ChatView, FirstScreen, Header, Message, Sidebar, VoiceToggle)
+  lib (SSE + typewriter) · e2e (Playwright)
+tests/
+  unit · integration (real Qdrant + Postgres) · serving (no torch)
 ```
 
 ---
 
 ## Future work
 
+- **Retrieval evaluation (next)** — section-level graded relevance labels, Recall@k and nDCG with bootstrap confidence intervals, pass rules committed before the first scored run, and ablations (filters, boost, the removed reranker).
+- **Corpus audit and re-chunk** — compare the corpus with the live wiki (coverage, edits since July 2026, DLC labels), remove duplicate pages, and fix the chunker's token-budget bug.
 - **YouTube transcript ingestion** — pull transcripts from lore channels (VaatiVidya, etc.) into the corpus so the bot can draw on community lore interpretation, not just the wiki's factual pages. This is the biggest planned expansion of the knowledge base.
 - **Optional sign-in** — visitors get an anonymous per-browser identity today; signing in would carry history across devices (the schema already keys conversations by user).
-- **Inline images** — a second pass to place images *within* the answer at the relevant sentence, not just as a source strip.
+- **Inline images** — a second pass to place images *within* the answer at the relevant sentence, not just in a grid above it.
 - **Multi-tagged entity variants** — richer handling of entities that span several wiki pages (phase-variant bosses, altered armor, etc.).
 
 ---
