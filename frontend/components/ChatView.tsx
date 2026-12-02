@@ -8,30 +8,18 @@ import { useChatStream } from "@/lib/useChatStream";
 import type { Tone } from "@/lib/types";
 import { MessageItem, UserMessage, AssistantMessage } from "./Message";
 import { ChatInput } from "./ChatInput";
-import { VoiceToggle } from "./VoiceToggle";
-import { SigilBackground } from "./SigilBackground";
 
-function MenuIcon({ color }: { color: string }) {
-  return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-      <path d="M4 6 H20 M4 12 H20 M4 18 H20" stroke={color} strokeWidth="1.6" strokeLinecap="round" />
-    </svg>
-  );
-}
-
+// The tone comes from the page (the voice toggle lives in the header).
 export function ChatView({
   conversationId,
-  sidebarOpen,
-  onOpenSidebar,
+  tone,
+  initialQuestion = null,
 }: {
   conversationId: string;
-  sidebarOpen: boolean;
-  onOpenSidebar: () => void;
+  tone: Tone;
+  initialQuestion?: string | null; // the question that created this chat: sent once
 }) {
   const qc = useQueryClient();
-  // The user's toggle wins; until they touch it, follow the conversation's
-  // stored tone (derived, not copied into state by an effect).
-  const [toneOverride, setTone] = useState<Tone | null>(null);
   const [pendingQuestion, setPendingQuestion] = useState<string | null>(null);
   const stream = useChatStream();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -41,8 +29,6 @@ export function ChatView({
     queryKey: ["conversation", conversationId],
     queryFn: () => api.getConversation(conversationId),
   });
-
-  const tone: Tone = toneOverride ?? conv?.tone ?? "scholar";
 
   // Auto-scroll to the bottom as content grows.
   useEffect(() => {
@@ -71,32 +57,28 @@ export function ChatView({
     });
   };
 
+  // Send the chat's first question once. From a timer, not from the effect itself: React's
+  // dev double mount runs the effect, cleans it up and runs it again, and that cleanup also
+  // stops useChatStream's reveal loop, so a send from the first run would never show. The
+  // cleanup cancels the timer instead; the ref keeps it to one send per mounted chat.
+  const initialSent = useRef(false);
+  useEffect(() => {
+    if (!initialQuestion || initialSent.current) return;
+    const timer = setTimeout(() => {
+      initialSent.current = true;
+      handleSend(initialQuestion);
+    }, 0);
+    return () => clearTimeout(timer);
+    // Once, on mount: initialQuestion is fixed for a chat's lifetime (ChatView is keyed by id).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const messages = conv?.messages ?? [];
 
   return (
-    <main style={{ flex: 1, display: "flex", flexDirection: "column", position: "relative", minWidth: 0 }}>
-      <SigilBackground shifted={sidebarOpen} />
-
-      {/* Top-left: show-sidebar button when hidden */}
-      {!sidebarOpen && (
-        <div style={{ position: "absolute", top: 18, left: 22, zIndex: 3 }}>
-          <button
-            onClick={onOpenSidebar}
-            aria-label="Show sidebar"
-            style={{ background: "var(--ash)", border: "1px solid color-mix(in srgb, var(--gold-dim) 55%, transparent)", borderRadius: 8, padding: 7, cursor: "pointer", display: "flex" }}
-          >
-            <MenuIcon color="var(--gold)" />
-          </button>
-        </div>
-      )}
-
-      {/* Top-right: voice toggle */}
-      <div style={{ position: "absolute", top: 18, right: 26, zIndex: 3 }}>
-        <VoiceToggle tone={tone} onChange={setTone} />
-      </div>
-
-      <div ref={scrollRef} style={{ flex: 1, overflowY: "auto", padding: "40px 0", position: "relative" }}>
-        <div style={{ maxWidth: 720, margin: "0 auto", padding: "0 32px", position: "relative", zIndex: 1 }}>
+    <>
+      <div ref={scrollRef} data-testid="messages" className="relative flex-1 overflow-y-auto py-6 md:py-10">
+        <div className="relative z-[1] mx-auto max-w-[720px] px-4 md:px-8">
           {messages.map((m) => (
             <MessageItem key={m.id} message={m} />
           ))}
@@ -114,15 +96,11 @@ export function ChatView({
             </>
           )}
 
-          {stream.error && (
-            <div style={{ color: "#c97a5a", margin: "12px 0", fontSize: 15 }}>
-              {stream.error}
-            </div>
-          )}
+          {stream.error && <div className="my-3 text-[15px] text-ember">{stream.error}</div>}
         </div>
       </div>
 
       <ChatInput onSend={handleSend} disabled={stream.streaming} />
-    </main>
+    </>
   );
 }

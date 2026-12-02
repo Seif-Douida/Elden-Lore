@@ -4,80 +4,115 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import type { Tone } from "@/lib/types";
 import { Sidebar } from "@/components/Sidebar";
+import { Header } from "@/components/Header";
 import { ChatView } from "@/components/ChatView";
-
-function EmptyState({ onNew, error }: { onNew: () => void; error?: string | null }) {
-  return (
-    <main style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", textAlign: "center", padding: 32 }}>
-      <h2 className="font-display" style={{ color: "var(--gold)", fontSize: 28, letterSpacing: "0.12em", margin: "0 0 12px" }}>
-        ELDEN PATH
-      </h2>
-      <p style={{ color: "var(--parchment-dim)", fontSize: 17, maxWidth: 420, lineHeight: 1.6, margin: "0 0 24px" }}>
-        Seek knowledge of the Lands Between — its bosses, its lore, its hidden paths.
-      </p>
-      <button
-        onClick={onNew}
-        className="font-display"
-        style={{ padding: "12px 24px", background: "var(--gold)", color: "var(--abyss)", border: "none", borderRadius: "var(--radius)", fontSize: 13, letterSpacing: "0.1em", cursor: "pointer" }}
-      >
-        BEGIN A CHAT
-      </button>
-      {/* Same style as ChatView's stream error. */}
-      {error && (
-        <div style={{ color: "#c97a5a", margin: "16px 0 0", fontSize: 15 }}>{error}</div>
-      )}
-    </main>
-  );
-}
+import { SigilBackground } from "@/components/SigilBackground";
+import { FirstScreen } from "@/components/FirstScreen";
 
 export default function Home() {
   const qc = useQueryClient();
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  // Phones start with the panel closed, desktop with the column open; CSS picks which
+  // flag applies, so the first render is the same on the server and in every browser.
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [desktopOpen, setDesktopOpen] = useState(true);
   const [activeId, setActiveId] = useState<string | null>(null);
+  // The user's voice choice wins; until they touch it, follow the active chat's stored
+  // tone. Same query key as ChatView, so both read one cache entry.
+  const [toneOverride, setToneOverride] = useState<Tone | null>(null);
+  // The question that created the active chat, for ChatView to send once.
+  const [firstQuestion, setFirstQuestion] = useState<{ id: string; question: string } | null>(
+    null,
+  );
 
   const { data: conversations = [] } = useQuery({
     queryKey: ["conversations"],
     queryFn: api.listConversations,
   });
 
-  const createMut = useMutation({
-    mutationFn: () => api.createConversation("scholar"),
-    onSuccess: (conv) => {
-      qc.invalidateQueries({ queryKey: ["conversations"] });
-      setActiveId(conv.id);
-    },
+  const { data: active } = useQuery({
+    queryKey: ["conversation", activeId],
+    queryFn: () => api.getConversation(activeId as string),
+    enabled: activeId !== null,
   });
+  const tone: Tone = toneOverride ?? active?.tone ?? "scholar";
+
+  const createMut = useMutation({
+    mutationFn: (t: Tone) => api.createConversation(t),
+  });
+
+  // A stored chat, or null for the first screen ("New chat" creates nothing by itself).
+  const openChat = (id: string | null) => {
+    setActiveId(id);
+    setToneOverride(null);
+    setFirstQuestion(null);
+    setMobileOpen(false);
+    createMut.reset();
+  };
+
+  // The first question creates the chat in the voice shown, then ChatView sends it.
+  // On a refusal the error shows on the first screen and the input keeps the question.
+  const ask = async (question: string): Promise<boolean> => {
+    try {
+      const conv = await createMut.mutateAsync(tone);
+      qc.invalidateQueries({ queryKey: ["conversations"] });
+      // A new chat is empty: seed it instead of fetching, so a fetch racing the first
+      // question can't come back with that question already saved (shown twice).
+      qc.setQueryData(["conversation", conv.id], { ...conv, messages: [] });
+      setFirstQuestion({ id: conv.id, question });
+      setActiveId(conv.id); // the voice override stays: the chat was created in it
+      return true;
+    } catch {
+      return false; // createMut.error carries the server's message
+    }
+  };
 
   const deleteMut = useMutation({
     mutationFn: (id: string) => api.deleteConversation(id),
     onSuccess: (_res, id) => {
       qc.invalidateQueries({ queryKey: ["conversations"] });
-      if (activeId === id) setActiveId(null);
+      if (activeId === id) openChat(null);
     },
   });
 
   return (
-    <div style={{ display: "flex", height: "100vh", overflow: "hidden" }}>
+    <div className="flex h-dvh overflow-hidden">
       <Sidebar
-        open={sidebarOpen}
+        mobileOpen={mobileOpen}
+        desktopOpen={desktopOpen}
         conversations={conversations}
         activeId={activeId}
-        onSelect={setActiveId}
-        onNew={() => createMut.mutate()}
-        onClose={() => setSidebarOpen(false)}
+        onSelect={openChat}
+        onNew={() => openChat(null)}
+        onClose={() => {
+          setMobileOpen(false);
+          setDesktopOpen(false);
+        }}
         onDelete={(id) => deleteMut.mutate(id)}
       />
-      {activeId ? (
-        <ChatView
-          key={activeId}
-          conversationId={activeId}
-          sidebarOpen={sidebarOpen}
-          onOpenSidebar={() => setSidebarOpen(true)}
+      <main className="relative flex min-w-0 flex-1 flex-col">
+        <SigilBackground shifted={desktopOpen} />
+        <Header
+          showMenu={!desktopOpen}
+          onMenu={() => {
+            setMobileOpen(true);
+            setDesktopOpen(true);
+          }}
+          tone={tone}
+          onTone={setToneOverride}
         />
-      ) : (
-        <EmptyState onNew={() => createMut.mutate()} error={createMut.error?.message} />
-      )}
+        {activeId ? (
+          <ChatView
+            key={activeId}
+            conversationId={activeId}
+            tone={tone}
+            initialQuestion={firstQuestion?.id === activeId ? firstQuestion.question : null}
+          />
+        ) : (
+          <FirstScreen onAsk={ask} busy={createMut.isPending} error={createMut.error?.message} />
+        )}
+      </main>
     </div>
   );
 }

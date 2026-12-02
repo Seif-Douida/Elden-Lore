@@ -100,8 +100,8 @@ pick:     gemini-decision-1 ─▶ the router chain
 
 ### Tests
 
-441 tests run in CI ([`ci.yml`](.github/workflows/ci.yml)) on every push and pull request.
-Counted on 2026-12-02, commit `96832a8`:
+449 tests run in CI ([`ci.yml`](.github/workflows/ci.yml)) on every push and pull request.
+Counted on 2026-12-02:
 
 | Suite | Tests | What it covers |
 |---|---|---|
@@ -109,7 +109,7 @@ Counted on 2026-12-02, commit `96832a8`:
 | Backend integration | 22 | retrieval against a real Qdrant; the daily budget and retention against a real Postgres |
 | Server without torch | 23 | the API imports without the data-pipeline libraries; ONNX query vectors match committed PyTorch reference vectors |
 | Frontend unit (Vitest) | 18 | the SSE parser, the visitor id, error messages |
-| Frontend end-to-end (Playwright) | 8 | the chat UI against a mocked backend: streaming, errors, tone, limits |
+| Frontend end-to-end (Playwright) | 16 | the chat UI against a mocked backend, on a desktop and a phone-sized screen: streaming, errors, tone, limits, the first screen, deleting a chat, images |
 
 ### Testing the tests
 
