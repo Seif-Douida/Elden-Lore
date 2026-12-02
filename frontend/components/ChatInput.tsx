@@ -6,7 +6,7 @@ import { useState, KeyboardEvent } from "react";
 function ArrowIcon() {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-      <path d="M12 19 L12 5 M6 11 L12 5 L18 11" stroke="var(--abyss)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M12 19 L12 5 M6 11 L12 5 L18 11" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -15,16 +15,16 @@ export function ChatInput({
   onSend,
   disabled,
 }: {
-  onSend: (text: string) => void;
+  // Return false (or a promise of false) to keep the text, e.g. when the server refused.
+  onSend: (text: string) => void | boolean | Promise<boolean>;
   disabled?: boolean;
 }) {
   const [value, setValue] = useState("");
 
-  const submit = () => {
+  const submit = async () => {
     const t = value.trim();
     if (!t || disabled) return;
-    onSend(t);
-    setValue("");
+    if ((await onSend(t)) !== false) setValue("");
   };
 
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -34,41 +34,24 @@ export function ChatInput({
     }
   };
 
+  // The bar keeps clear of the iPhone home indicator (viewport-fit=cover in layout.tsx).
+  // 16 px text: iOS zooms into inputs with smaller text.
   return (
-    <div style={{ borderTop: "1px solid color-mix(in srgb, var(--gold-dim) 22%, transparent)", padding: "20px 0", position: "relative", zIndex: 2, background: "var(--abyss)" }}>
-      <div style={{ maxWidth: 720, margin: "0 auto", padding: "0 32px", display: "flex", gap: 12 }}>
+    <div className="relative z-[2] border-t border-gold-dim/22 bg-abyss pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:py-5">
+      <div className="mx-auto flex max-w-[720px] gap-2.5 px-4 md:gap-3 md:px-8">
         <input
           value={value}
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={onKey}
           placeholder="What would you like to know"
-          style={{
-            flex: 1,
-            background: "var(--ash)",
-            border: "1px solid color-mix(in srgb, var(--gold-dim) 44%, transparent)",
-            borderRadius: "var(--radius)",
-            padding: "13px 18px",
-            fontSize: 16,
-            color: "var(--parchment)",
-            fontFamily: "var(--font-body), serif",
-            outline: "none",
-          }}
+          enterKeyHint="send"
+          className="min-w-0 flex-1 rounded-card border border-gold-dim/44 bg-ash px-[18px] py-[13px] font-body text-base text-parchment outline-none transition-colors placeholder:text-parchment-dim/70 focus:border-gold-dim"
         />
         <button
           onClick={submit}
           disabled={disabled}
           aria-label="Send"
-          style={{
-            background: "var(--gold)",
-            border: "none",
-            borderRadius: "var(--radius)",
-            width: 50,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            cursor: disabled ? "default" : "pointer",
-            opacity: disabled ? 0.5 : 1,
-          }}
+          className="flex w-[50px] shrink-0 items-center justify-center rounded-card bg-gold text-abyss transition-colors hover:bg-gold-bright disabled:opacity-50 disabled:hover:bg-gold"
         >
           <ArrowIcon />
         </button>

@@ -1,29 +1,17 @@
 // components/SigilBackground.tsx
 "use client";
 
-// Uses the real uploaded sigil image from /public/sigil.jpg as a dim, fixed
-// watermark behind the conversation. Drop your sigil .jpg into frontend/public/
-// and name it sigil.jpg (or change the path below).
-
+// The sigil (/public/sigil.jpg) as a dim, fixed watermark behind the conversation.
+// Phones: smaller and centred. md+: 520 px, shifted right by half the sidebar while it
+// is open, so it stays centred in the chat column.
 export function SigilBackground({ shifted }: { shifted: boolean }) {
   return (
     <div
       aria-hidden
-      style={{
-        position: "fixed",
-        top: 0,
-        left: 0,
-        right: 0,
-        bottom: 0,
-        pointerEvents: "none",
-        zIndex: 0,
-        backgroundImage: "url('/sigil.jpg')",
-        backgroundRepeat: "no-repeat",
-        backgroundPosition: `calc(50% + ${shifted ? 135 : 0}px) center`,
-        backgroundSize: "520px auto",
-        opacity: 0.12,
-        transition: "background-position 0.22s ease",
-      }}
+      className={`pointer-events-none fixed inset-0 z-0 bg-[url('/sigil.jpg')] bg-center bg-no-repeat bg-[length:340px_auto] opacity-12
+                  transition-[background-position] duration-200 md:bg-[length:520px_auto] ${
+                    shifted ? "md:bg-[position:calc(50%_+_135px)_center]" : ""
+                  }`}
     />
   );
 }

@@ -2,18 +2,18 @@
 "use client";
 
 import { useState } from "react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Message as Msg, Source, EntityImage } from "@/lib/types";
 
 function RuneGlyph() {
   return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" style={{ flexShrink: 0 }}>
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden className="shrink-0">
       <path
         d="M12 2 L12 22 M12 8 L7 4 M12 8 L17 4 M12 14 L6 11 M12 14 L18 11"
-        stroke="var(--gold)" strokeWidth="1.2" strokeLinecap="round" opacity="0.9"
+        stroke="var(--color-gold)" strokeWidth="1.2" strokeLinecap="round" opacity="0.9"
       />
-      <circle cx="12" cy="12" r="1.6" fill="var(--gold)" />
+      <circle cx="12" cy="12" r="1.6" fill="var(--color-gold)" />
     </svg>
   );
 }
@@ -23,77 +23,77 @@ function SourceCards({ sources }: { sources: Source[] }) {
   const seen = new Set<string>();
   const unique = sources.filter((s) => (seen.has(s.url) ? false : (seen.add(s.url), true)));
   return (
-    <div style={{ marginTop: 18, display: "flex", flexWrap: "wrap", gap: 8 }}>
+    <div className="mt-[18px] flex flex-wrap gap-2">
       {unique.map((s) => (
         <a
           key={s.url}
           href={s.url}
           target="_blank"
           rel="noopener noreferrer"
-          style={{
-            border: "1px solid color-mix(in srgb, var(--gold-dim) 44%, transparent)",
-            borderRadius: "var(--radius)",
-            padding: "6px 12px",
-            fontSize: 13,
-            color: "var(--parchment-dim)",
-            background: "color-mix(in srgb, var(--ash) 80%, transparent)",
-            textDecoration: "none",
-          }}
+          className="rounded-card border border-gold-dim/44 bg-ash/80 px-3 py-1.5 text-[13px] text-parchment-dim transition-colors hover:border-gold-dim hover:text-parchment"
         >
-          <span style={{ color: "var(--gold)" }}>{s.title}</span>
-          {s.section && <span style={{ opacity: 0.5 }}> · {s.section}</span>}
+          <span className="text-gold">{s.title}</span>
+          {s.section && <span className="opacity-50"> · {s.section}</span>}
         </a>
       ))}
     </div>
   );
 }
 
+// Wider than this (width / height) is a wiki header banner: it gets the full row.
+const BANNER_RATIO = 2.5;
+
+function ImageTile({ image, onBroken }: { image: EntityImage; onBroken: () => void }) {
+  const [bannerRatio, setBannerRatio] = useState<number | null>(null);
+
+  const measure = (img: HTMLImageElement) => {
+    if (!img.complete) return; // still loading: onLoad / onError will call back
+    if (img.naturalWidth === 0) return onBroken();
+    const ratio = img.naturalWidth / img.naturalHeight;
+    if (ratio >= BANNER_RATIO) setBannerRatio(ratio);
+  };
+
+  return (
+    <figure className={`m-0 ${bannerRatio ? "col-span-full" : ""}`}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        // An image that failed before React listened never fires onError: check on attach.
+        ref={(img) => {
+          if (img) measure(img);
+        }}
+        src={image.image_url}
+        alt={image.title}
+        onLoad={(e) => measure(e.currentTarget)}
+        onError={onBroken}
+        // A banner keeps its own shape; everything else sits whole in a 4:3 tile.
+        style={bannerRatio ? { aspectRatio: String(bannerRatio) } : undefined}
+        className={`block w-full rounded-card border border-gold-dim/44 bg-ash object-contain ${
+          bannerRatio ? "" : "aspect-[4/3]"
+        }`}
+      />
+      <figcaption className="mt-1.5 text-center font-display text-[11px] tracking-[0.08em] text-gold-dim">
+        {image.title}
+      </figcaption>
+    </figure>
+  );
+}
+
 function ImageGallery({ images }: { images: EntityImage[] }) {
   // Drop entries with no usable image URL (some wiki pages have null/empty).
-  const valid = (images ?? []).filter(
-    (im) => im.image_url && im.image_url.trim().length > 0
-  );
-  // Track images that fail to load at runtime, so we can hide them.
+  const valid = (images ?? []).filter((im) => im.image_url && im.image_url.trim().length > 0);
+  // Images that fail to load are hidden, caption included.
   const [broken, setBroken] = useState<Set<string>>(new Set());
   const shown = valid.filter((im) => !broken.has(im.image_url));
   if (!shown.length) return null;
 
+  const markBroken = (url: string) =>
+    setBroken((prev) => (prev.has(url) ? prev : new Set(prev).add(url)));
+
+  // Dense packing: tiles after a full-row banner fill the cells left beside earlier tiles.
   return (
-    <div
-      style={{
-        marginBottom: 18,
-        display: "grid",
-        gridTemplateColumns: shown.length === 1 ? "1fr" : "repeat(auto-fill, minmax(160px, 1fr))",
-        gap: 12,
-      }}
-    >
+    <div className="mb-[18px] grid grid-flow-row-dense grid-cols-2 gap-3 md:grid-cols-3">
       {shown.map((im) => (
-        <figure key={im.image_url} style={{ margin: 0 }}>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={im.image_url}
-            alt={im.title}
-            onError={() =>
-              setBroken((prev) => {
-                const next = new Set(prev);
-                next.add(im.image_url);
-                return next;
-              })
-            }
-            style={{
-              width: "100%",
-              borderRadius: "var(--radius)",
-              border: "1px solid color-mix(in srgb, var(--gold-dim) 44%, transparent)",
-              display: "block",
-            }}
-          />
-          <figcaption
-            className="font-display"
-            style={{ fontSize: 11, letterSpacing: "0.08em", color: "var(--gold-dim)", marginTop: 6, textAlign: "center" }}
-          >
-            {im.title}
-          </figcaption>
-        </figure>
+        <ImageTile key={im.image_url} image={im} onBroken={() => markBroken(im.image_url)} />
       ))}
     </div>
   );
@@ -101,22 +101,24 @@ function ImageGallery({ images }: { images: EntityImage[] }) {
 
 export function UserMessage({ content }: { content: string }) {
   return (
-    <div style={{ display: "flex", justifyContent: "flex-end", margin: "28px 0" }}>
-      <div
-        style={{
-          background: "var(--ash-hi)",
-          border: "1px solid color-mix(in srgb, var(--gold-dim) 33%, transparent)",
-          borderRadius: "var(--radius)",
-          padding: "12px 18px",
-          fontSize: 17,
-          maxWidth: "75%",
-        }}
-      >
+    <div className="my-7 flex justify-end">
+      <div className="max-w-[85%] rounded-card border border-gold-dim/33 bg-ash-hi px-[18px] py-3 text-[17px] [overflow-wrap:anywhere] md:max-w-[75%]">
         {content}
       </div>
     </div>
   );
 }
+
+// Wide tables scroll inside their own box (globals.css .answer .table-wrap) instead of
+// widening the chat on phones.
+const MARKDOWN: Components = {
+  // GFM puts column alignment on the cells, so the table itself needs only its children.
+  table: ({ children }) => (
+    <div className="table-wrap">
+      <table>{children}</table>
+    </div>
+  ),
+};
 
 export function AssistantMessage({
   content,
@@ -130,16 +132,18 @@ export function AssistantMessage({
   streaming?: boolean;
 }) {
   return (
-    <div style={{ margin: "0 0 36px" }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14 }}>
+    <div className="mb-9">
+      <div className="mb-3.5 flex items-center gap-2.5">
         <RuneGlyph />
-        <div style={{ height: 1, flex: 1, background: "linear-gradient(90deg, var(--gold-dim), transparent)" }} />
+        <div className="h-px flex-1 bg-linear-to-r/srgb from-gold-dim to-transparent" />
       </div>
 
       {images && images.length > 0 && <ImageGallery images={images} />}
 
-      <div className="answer" style={{ fontSize: 17.5 }}>
-        <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown>
+      <div className="answer text-[17.5px]">
+        <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN}>
+          {content}
+        </ReactMarkdown>
         {streaming && <span className="cursor-pulse" />}
       </div>
 
