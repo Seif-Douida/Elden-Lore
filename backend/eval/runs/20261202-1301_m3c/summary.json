@@ -1,0 +1,87 @@
+{
+ "n": 67,
+ "answered": 67,
+ "answer_rate": 1.0,
+ "errors": {},
+ "latency_ms": {
+  "first_word": {
+   "p50": 2219,
+   "p95": 3198,
+   "n": 67
+  },
+  "total": {
+   "p50": 3036,
+   "p95": 4949,
+   "n": 67
+  },
+  "router": {
+   "p50": 1371,
+   "p95": 2302,
+   "n": 67
+  },
+  "retrieval": {
+   "p50": 71,
+   "p95": 196,
+   "n": 67
+  },
+  "gen_ttft": {
+   "p50": 754,
+   "p95": 1174,
+   "n": 67
+  }
+ },
+ "router": {
+  "intent_acc": {
+   "value": 0.9516129032258065,
+   "n": 62
+  },
+  "entity_acc": {
+   "value": 0.9318181818181818,
+   "n": 44
+  },
+  "call2_rate": 0.5671641791044776,
+  "when_routed": {
+   "intent_acc": {
+    "value": 0.9516129032258065,
+    "n": 62
+   },
+   "entity_acc": {
+    "value": 0.9318181818181818,
+    "n": 44
+   }
+  }
+ },
+ "retrieval_page": {
+  "n": 44,
+  "hit@1": 0.9090909090909091,
+  "hit@5": 0.9772727272727273,
+  "hit@8": 0.9772727272727273,
+  "mrr@8": 0.9393939393939394,
+  "when_routed": {
+   "n": 44,
+   "hit@1": 0.9090909090909091,
+   "hit@5": 0.9772727272727273,
+   "hit@8": 0.9772727272727273,
+   "mrr@8": 0.9393939393939394
+  }
+ },
+ "models": {
+  "gemini-3.5-flash-lite": 65,
+  "gemini-2.5-flash-lite": 2
+ },
+ "llm": {
+  "n": 67,
+  "call1": {
+   "gemini-3.5-flash-lite": 64,
+   "gemini-2.5-flash-lite": 3
+  },
+  "call2": {
+   "gemini-decision-1": 38
+  },
+  "gen": {
+   "gemini-3.5-flash-lite": 65,
+   "gemini-2.5-flash-lite": 2
+  },
+  "fallback_rate": 0.014925373134328358
+ }
+}
