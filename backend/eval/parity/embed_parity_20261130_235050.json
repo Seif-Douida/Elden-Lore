@@ -1,0 +1,44 @@
+{
+  "torch": {
+    "torch": "2.5.1+cu121",
+    "sentence_transformers": "5.6.0",
+    "device": "cuda"
+  },
+  "P1": {
+    "n": 131,
+    "min": 0.9999998807907104,
+    "p01": 0.9999998807907104,
+    "mean": 1.0000000163799023,
+    "worst": [
+      {
+        "cosine": 0.9999998807907104,
+        "question": "How do I get to Bonny village"
+      },
+      {
+        "cosine": 0.9999998807907104,
+        "question": "What is the heaviest armor set?"
+      },
+      {
+        "cosine": 0.9999998807907104,
+        "question": "Who is Ranni the Witch?"
+      }
+    ],
+    "pass": true
+  },
+  "P2": {
+    "n": 200,
+    "min": 0.9999998807907104,
+    "p01": 0.9999998807907104,
+    "mean": 1.000000017285347,
+    "corpus_points": 39473,
+    "pass": true
+  },
+  "P3": {
+    "n": 131,
+    "identical": 97,
+    "tie_only_differences": 34,
+    "failures": [],
+    "pass": true
+  },
+  "pass": true
+}
