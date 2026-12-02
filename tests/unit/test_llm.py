@@ -171,7 +171,14 @@ def test_a_used_up_day_survives_the_429_reclassification(monkeypatch, gemini):
     assert fb.classify(e.value) == ("quota_day", None)
 
 
-@pytest.mark.parametrize("code", [400, 401, 403, 404])
+@pytest.mark.parametrize("code", [400, 401, 403])
 def test_wrapped_client_errors_never_fall_back(code):
     assert fb.classify(wrapped(code)) is None
     assert fb.classify(client_error(code)) is None
+
+
+@pytest.mark.parametrize("code", [404, 410])
+def test_a_wrapped_not_found_means_the_model_is_gone(code):
+    """A retired model id: the next tier answers, and /health lists it (maintainer's
+    call 2026-12-02; it used to raise like a 400)."""
+    assert fb.classify(wrapped(code)) == ("gone", fb.GONE_COOLDOWN_S)

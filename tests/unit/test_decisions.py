@@ -79,6 +79,8 @@ def test_a_missing_or_malformed_answer_leaves_the_mention_out():
     [
         (503, "high demand", "unavailable"),
         (429, "quotaId GenerateRequestsPerDayPerProjectPerModel-FreeTier", "quota_day"),
+        # Measured 2026-12-02 with an unknown model id
+        (404, '{"error":{"message":"Requested model not found.","code":"not_found"}}', "gone"),
     ],
 )
 def test_http_errors_are_classified_like_other_providers(status, body, kind):

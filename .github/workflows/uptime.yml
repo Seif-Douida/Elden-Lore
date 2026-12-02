@@ -3,6 +3,9 @@ name: Uptime
 # External check twice a day: the API must answer /health with ready=true
 # and the website must return 200. A failure opens ONE issue labelled `uptime`
 # (GitHub notifies the owner); the next green run closes it.
+# While the API is up, a configured LLM that Google retired (404/410, skipped by the
+# API for the next model) opens ONE issue labelled `models` with the replacements
+# Google offers (deploy/checks/models_report.py); it closes once none is gone.
 # Inert until the repo variables API_URL and FRONTEND_URL are set.
 
 on:
@@ -73,3 +76,33 @@ jobs:
           for n in $(gh issue list -R "$GITHUB_REPOSITORY" --label uptime --state open --json number --jq '.[].number'); do
             gh issue close "$n" -R "$GITHUB_REPOSITORY" --comment "Recovered: $(date -u +%FT%TZ) ($RUN_URL)"
           done
+
+      - uses: actions/checkout@v5
+        if: steps.probe.outcome == 'success'
+        with:
+          sparse-checkout: deploy/checks
+
+      - name: Retired models
+        if: steps.probe.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          API_URL: ${{ vars.API_URL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          rc=0
+          body="$(python3 deploy/checks/models_report.py "$API_URL")" || rc=$?
+          if [ "$rc" = 2 ]; then exit 0; fi # API deployed before /health/models (a rollback)
+          if [ "$rc" != 0 ]; then exit "$rc"; fi
+          gh label create models --color FBCA04 --description "A configured LLM is retired" --force -R "$GITHUB_REPOSITORY"
+          open="$(gh issue list -R "$GITHUB_REPOSITORY" --label models --state open --json number --jq '.[0].number')"
+          if [ -n "$body" ]; then
+            body="$(printf '%s\n\nLast checked: %s (%s)' "$body" "$(date -u +%FT%TZ)" "$RUN_URL")"
+            if [ -z "$open" ]; then
+              gh issue create -R "$GITHUB_REPOSITORY" --label models --title "Models: a configured LLM is retired" --body "$body"
+            else
+              # Kept current (another model may have gone since) without a new notification.
+              gh issue edit "$open" -R "$GITHUB_REPOSITORY" --body "$body"
+            fi
+          elif [ -n "$open" ]; then
+            gh issue close "$open" -R "$GITHUB_REPOSITORY" --comment "No configured model answered 404/410 since the API last started: $(date -u +%FT%TZ) ($RUN_URL)"
+          fi
