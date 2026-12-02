@@ -1,13 +1,15 @@
 name: Uptime
 
-# External check every 15 minutes: the API must answer /health with ready=true
+# External check twice a day: the API must answer /health with ready=true
 # and the website must return 200. A failure opens ONE issue labelled `uptime`
 # (GitHub notifies the owner); the next green run closes it.
 # Inert until the repo variables API_URL and FRONTEND_URL are set.
 
 on:
   schedule:
-    - cron: "*/15 * * * *"
+    # 05:43 and 17:43 UTC. Off the :00/:15 marks, where GitHub delays or drops
+    # scheduled runs under load (2026-12-01/02: the 15-minute schedule ran once in ~18 h).
+    - cron: "43 5,17 * * *"
   workflow_dispatch:
 
 permissions:

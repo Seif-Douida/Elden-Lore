@@ -13,7 +13,7 @@ directory, except one secrets file that never leaves the VM.
 | Conversations + daily budget | Postgres 16 | not published |
 | Secrets | `/opt/elden-path/.env` (mode 600) | template: `env.example` |
 | Backups | OCI Object Storage `elden-path-backups` | `pg/` nightly, `corpus/` per corpus version; no keys on the VM |
-| Watchers | GitHub Actions | `uptime.yml` (15 min), `canary.yml` (daily), issues labelled `uptime` / `canary` |
+| Watchers | GitHub Actions | `uptime.yml` (05:43 + 17:43 UTC), `canary.yml` (13:17 UTC), issues labelled `uptime` / `canary`; GitHub runs schedules best effort (late or skipped under load) |
 
 Layout on the VM: `/opt/elden-path/{repo/, .env, backups/, last-good}`. Memory caps keep the stack
 under ~3.5 GB; all host scripts print a PASS/FAIL summary and exit non-zero on failure.
@@ -79,7 +79,7 @@ Each step prints PASS/FAIL; don't continue past a FAIL.
 3. **GitHub**: after the first image build on `main`, Packages → `elden-path-api` → Package
    settings → visibility **Public** (packages start private; the VM pulls anonymously). The
    repo variables that switch the watchers on come last (step 10): set earlier, the uptime
-   check opens an issue every 15 minutes while the API isn't up yet.
+   check opens an issue as soon as it runs while the API isn't up yet.
 4. **VM**:
 
    ```bash
