@@ -171,3 +171,49 @@ def test_self_consistency_compares_the_same_question_and_unit():
     second = [{"qid": "q", "unit": "a", "grade": 2}, {"qid": "q", "unit": "c", "grade": 0}]
     report = self_consistency(first, second)
     assert report["n"] == 2 and report["exact"] == 0.5
+
+
+class ServerError503(Exception):
+    code = 503
+
+
+@pytest.mark.parametrize("first", [ServerError503("unavailable"), TimeoutError("slow")])
+def test_a_server_error_or_timeout_is_retried_after_a_wait(first):
+    from eval.grade import RATE_LIMIT_WAIT_S, _call
+
+    calls: list[str] = []
+
+    def invoke(prompt):
+        calls.append(prompt)
+        if len(calls) == 1:
+            raise first
+        return "ok"
+
+    slept: list[float] = []
+    assert _call(invoke, "p", slept.append) == "ok"
+    assert slept == [RATE_LIMIT_WAIT_S]
+
+
+def test_a_spent_daily_quota_stops_the_run_at_once():
+    from core.fallback import ProviderRateLimitError
+    from eval.grade import _call
+
+    def invoke(prompt):
+        raise ProviderRateLimitError("429 GenerateRequestsPerDayPerProjectPerModel")
+
+    slept: list[float] = []
+    with pytest.raises(ProviderRateLimitError):
+        _call(invoke, "p", slept.append)
+    assert slept == []
+
+
+def test_an_error_that_is_not_transient_is_raised_without_retrying():
+    from eval.grade import _call
+
+    class BadRequest(Exception):
+        code = 400
+
+    slept: list[float] = []
+    with pytest.raises(BadRequest):
+        _call(lambda p: (_ for _ in ()).throw(BadRequest("bad")), "p", slept.append)
+    assert slept == []

@@ -155,3 +155,55 @@ def test_router_layer_accuracy_and_flip_rate():
     assert r1["errors"] == 0
     assert layer["repeat_2"]["errors"] == 1
     assert layer["flip_rate"] == 2 / 3  # a flips intent; c flips to an error; b is stable
+
+
+class Flaky:
+    """Fails the first `fail` calls with `error`, then routes."""
+
+    def __init__(self, fail: int, error: str = "AllTiersFailed: 503 unavailable"):
+        self.fail, self.error, self.calls = fail, error, 0
+
+    def route(self, q, history=None):
+        self.calls += 1
+        if self.calls <= self.fail:
+            raise RuntimeError(self.error)
+        return make_decision(intent="lore")
+
+
+def test_a_failed_call_is_retried_after_a_wait(tmp_path):
+    slept: list[float] = []
+    out = tmp_path / "d.jsonl"
+    n = record_routing(
+        [question("a")], Flaky(1), out, pace_s=0, retries=2, retry_wait_s=65, sleep=slept.append
+    )
+    rows = read_records(out)
+    assert n == 1 and len(rows) == 1  # one line per question, the final outcome
+    assert rows[0]["decision"]["intent"] == "lore" and rows[0]["error"] is None
+    assert rows[0]["attempts"] == 2 and "503" in rows[0]["retry_errors"][0]
+    assert slept == [65]
+
+
+def test_retries_run_out_and_the_last_error_is_recorded(tmp_path):
+    router = Flaky(9)
+    out = tmp_path / "d.jsonl"
+    record_routing([question("a")], router, out, pace_s=0, retries=2, sleep=lambda s: None)
+    row = read_records(out)[0]
+    assert router.calls == 3 and row["decision"] is None and row["attempts"] == 3
+    assert len(row["retry_errors"]) == 2 and "503" in row["error"]
+
+
+def test_a_spent_daily_quota_is_not_retried(tmp_path):
+    router = Flaky(9, error="AllTiersFailed: (gemini-3.5-flash-lite:quota_day)")
+    slept: list[float] = []
+    out = tmp_path / "d.jsonl"
+    record_routing([question("a")], router, out, pace_s=0, retries=3, sleep=slept.append)
+    assert router.calls == 1 and slept == []
+
+
+def test_router_settings_are_read_from_core_llm(monkeypatch):
+    import core.llm as llm
+    from eval.routing import router_settings
+
+    monkeypatch.setattr(llm, "ROUTER_TIER_ORDER", ["gemini-3.5-flash-lite"])
+    monkeypatch.setattr(llm, "ROUTER_DEADLINE_S", 20.0)
+    assert router_settings() == {"tier_order": ["gemini-3.5-flash-lite"], "deadline_s": 20.0}

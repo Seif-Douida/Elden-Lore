@@ -138,14 +138,20 @@ def read_jsonl(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
 
 
+_TRANSIENT = {"rate_limited", "unavailable", "timeout", "connection"}
+
+
 def _call(invoke, prompt, sleep):
-    from core.fallback import ProviderRateLimitError
+    """A per-minute rate limit, a 5xx, a timeout or a dropped connection waits and retries;
+    a spent daily quota or any other error stops the run (the labels so far are saved)."""
+    from core.fallback import classify
 
     for attempt in range(RATE_LIMIT_TRIES):
         try:
             return invoke(prompt)
-        except ProviderRateLimitError:
-            if attempt == RATE_LIMIT_TRIES - 1:
+        except Exception as e:  # noqa: BLE001 — classified; anything else is re-raised
+            verdict = classify(e)
+            if (verdict and verdict[0]) not in _TRANSIENT or attempt == RATE_LIMIT_TRIES - 1:
                 raise
             sleep(RATE_LIMIT_WAIT_S)
     raise AssertionError("unreachable")

@@ -10,8 +10,11 @@ decision, so scoring needs no LLM and M4 can be compared on the same decisions.
   uv run python -m eval.routing --out eval/routing/<ts> --repeats 3   # resume / add repeats
   uv run python -m eval.routing --limit 3 --out <scratch>             # smoke
 
-Each line of decisions.jsonl: qid, repeat, started_at, ms, decision (every ResolvedDecision
-field) or null, error or null.
+Router settings come from env ROUTER_TIER_ORDER / ROUTER_DEADLINE_S (recorded in the
+manifest with --retries, --retry-wait and --note).
+
+Each line of decisions.jsonl: qid, repeat, started_at, ms (last attempt), attempts,
+retry_errors, decision (every ResolvedDecision field) or null, error or null.
 """
 
 from __future__ import annotations
@@ -96,6 +99,14 @@ def entity_match(decided: list[str], gold: list[str]) -> bool:
 # ── recording ────────────────────────────────────────────────────────────────
 
 
+def router_settings() -> dict:
+    """The router's model order and per-call deadline as this process uses them (env
+    ROUTER_TIER_ORDER / ROUTER_DEADLINE_S, read by core.llm at import)."""
+    import core.llm as llm
+
+    return {"tier_order": list(llm.ROUTER_TIER_ORDER), "deadline_s": llm.ROUTER_DEADLINE_S}
+
+
 def read_records(path: Path) -> list[dict]:
     if not path.exists():
         return []
@@ -110,9 +121,14 @@ def record_routing(
     pace_s: float = 4.0,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
+    retries: int = 0,
+    retry_wait_s: float = 65.0,
 ) -> int:
-    """Route every question `repeats` times, appending one line per call. Lines already
-    in `out_path` are kept and skipped (resume). Returns the number of new lines."""
+    """Route every question `repeats` times, appending one line per question and repeat
+    (the final outcome). A failed call is retried up to `retries` times, `retry_wait_s`
+    apart (past the router's 60 s failure memory), never once the daily quota is spent;
+    earlier errors are kept in `retry_errors`. Lines already in `out_path` are kept and
+    skipped (resume). Returns the number of new lines."""
     done = {(r["qid"], r["repeat"]) for r in read_records(out_path)}
     out_path.parent.mkdir(parents=True, exist_ok=True)
     written = 0
@@ -134,14 +150,25 @@ def record_routing(
                     "decision": None,
                     "error": None,
                 }
-                t0 = time.perf_counter()
-                try:
-                    row["decision"] = dataclasses.asdict(
-                        router.route(q["question"], q.get("history"))
-                    )
-                except Exception as e:  # noqa: BLE001 — recorded, never retried
-                    row["error"] = f"{type(e).__name__}: {e}"[:500]
-                row["ms"] = int((time.perf_counter() - t0) * 1000)
+                retry_errors: list[str] = []
+                for attempt in range(retries + 1):
+                    t0 = time.perf_counter()
+                    try:
+                        row["decision"] = dataclasses.asdict(
+                            router.route(q["question"], q.get("history"))
+                        )
+                        row["error"] = None
+                        break
+                    except Exception as e:  # noqa: BLE001 — recorded; retried only if asked
+                        row["error"] = f"{type(e).__name__}: {e}"[:500]
+                        if attempt == retries or "quota_day" in row["error"]:
+                            break
+                        retry_errors.append(row["error"])
+                        sleep(retry_wait_s)
+                        last_start = clock()
+                row["ms"] = int((time.perf_counter() - t0) * 1000)  # the last attempt
+                row["attempts"] = attempt + 1
+                row["retry_errors"] = retry_errors
                 f.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
                 f.flush()
                 written += 1
@@ -224,6 +251,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--repeats", type=int, default=1)
     ap.add_argument("--pace", type=float, default=5.0, help="seconds between call starts")
     ap.add_argument("--limit", type=int)
+    ap.add_argument("--retries", type=int, default=0, help="retries of a failed call")
+    ap.add_argument("--retry-wait", type=float, default=65.0, help="seconds before a retry")
+    ap.add_argument("--note", help="why this run is set up as it is (kept in the manifest)")
     args = ap.parse_args(argv)
     sys.stdout.reconfigure(errors="replace")  # Windows consoles can't print every char
 
@@ -248,11 +278,25 @@ def main(argv: list[str] | None = None) -> int:
                     "n": len(questions),
                 },
                 "pace_s": args.pace,
+                "router": {
+                    **router_settings(),
+                    "retries": args.retries,
+                    "retry_wait_s": args.retry_wait,
+                },
+                "note": args.note,
                 "system": system_manifest(None),
             },
         )
     out = out_dir / "decisions.jsonl"
-    n = record_routing(questions, Router(), out, repeats=args.repeats, pace_s=args.pace)
+    n = record_routing(
+        questions,
+        Router(),
+        out,
+        repeats=args.repeats,
+        pace_s=args.pace,
+        retries=args.retries,
+        retry_wait_s=args.retry_wait,
+    )
     layer = router_layer(read_records(out), load_set(args.set)["questions"])
     print(f"{n} new decisions → {out}")
     print(json.dumps(layer, indent=1))
