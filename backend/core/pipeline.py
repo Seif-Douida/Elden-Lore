@@ -132,7 +132,24 @@ class Pipeline:
         _t0 = time.perf_counter()
         decision = self._router.route(question, history)
         router_ms = int((time.perf_counter() - _t0) * 1000)
-        timings = {"router_ms": router_ms, "retrieval_ms": 0}
+        result = self.retrieve_for(question, decision, k=k)
+        result.timings["router_ms"] = router_ms
+        return result
+
+    def retrieve_for(
+        self,
+        question: str,
+        decision: ResolvedDecision,
+        k: int = DEFAULT_TOP_K,
+        boost: bool = True,
+    ) -> PipelineResult:
+        """Everything after routing: filters, fallbacks, boosts, roster.
+
+        `run` calls this with the live decision. The retrieval eval (M5a) replays saved
+        decisions through it; `boost=False` keeps every filter and fallback but turns off
+        the intent boosts, the diversity penalty and the subject boost (its no-boost arm).
+        """
+        timings = {"router_ms": 0, "retrieval_ms": 0}
         notes: list[str] = []
 
         # Greetings / chitchat — no retrieval.
@@ -145,14 +162,16 @@ class Pipeline:
         # Broad intents (summary/quest/lore) get more chunks for completeness.
         k = _k_for(decision.intent, k)
 
-        has_intent = decision.intent is not None
+        has_intent = decision.intent is not None and boost
         boost_kwargs = dict(
             intent=decision.intent,
             boost_section=has_intent,
             boost_breadcrumb=has_intent,
             boost_chunktype=has_intent,
-            diversity_penalty=True,  # always helpful, intent or not
+            diversity_penalty=boost,  # always on when serving, intent or not
         )
+        if not boost:
+            boost_kwargs["subject_boost"] = False
 
         # category_hint is a HARD Qdrant filter, and the router's category guess is
         # unreliable — e.g. "Who is Vyke?" → category_hint=lore, but the Vyke NPC page

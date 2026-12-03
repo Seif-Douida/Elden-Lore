@@ -458,6 +458,7 @@ class Retriever:
         diversity_penalty: bool = False,
         facets: dict | None = None,
         fetch_k: int = DEFAULT_FETCH_K,
+        subject_boost: bool = True,
     ) -> list[RetrievedChunk]:
         vector = self.embed_query(query)
         qfilter = self._build_filter(entities, category, chunk_type, doc_type, facets)
@@ -515,8 +516,9 @@ class Retriever:
         # Subject preference: a chunk whose page IS about a focus entity outranks
         # one that merely mentions it (finishes the Larval-Tear→Rennala fix). Added
         # AFTER _apply_boost, which overwrites .boost. No-op pre-re-scrape (no subject).
+        # subject_boost=False is for the retrieval eval's no-boost arm (M5a).
         subject_hit = False
-        if entities:
+        if entities and subject_boost:
             eset = {e.lower() for e in entities}
             for c in candidates:
                 if c.subject and c.subject.lower() in eset:

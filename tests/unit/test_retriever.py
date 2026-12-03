@@ -148,6 +148,18 @@ def test_subject_boost_lifts_the_entitys_own_page_above_a_mere_mention():
     assert out[0].boost == pytest.approx(SUBJECT_BOOST)
 
 
+def test_subject_boost_off_keeps_the_vector_order():
+    # The eval's "filters" arm (M5a) measures filters without any boost.
+    points = [
+        (0.75, payload("Rennala Lore Mention", subject="Larval Tear", entities=["Rennala"])),
+        (0.72, payload("Rennala", subject="Rennala", entities=["Rennala"])),
+    ]
+    r, _, _ = make_retriever(points)
+    out = r.retrieve("who is rennala", entities=["Rennala"], subject_boost=False)
+    assert [c.title for c in out] == ["Rennala Lore Mention", "Rennala"]
+    assert [c.boost for c in out] == [0.0, 0.0]
+
+
 def test_identical_passages_on_different_pages_are_deduplicated():
     same = "Fight strategy text shared by the boss page and a walkthrough."
     points = [
