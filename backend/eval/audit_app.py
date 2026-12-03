@@ -1,0 +1,176 @@
+"""
+backend/eval/audit_app.py
+
+The maintainer's blind audit of the grader (eval/audit.py, rule G) in the browser: the same
+sample, the same rubric and the same answer file (eval/qrels/v2_audit.jsonl), so the
+terminal tool and this app can be mixed. It never shows the grader's grade or reason.
+
+  cd backend
+  uv run --with streamlit==1.68.0 streamlit run eval/audit_app.py
+  # append `-- --out <scratch>.jsonl` to try it without touching the real answers
+
+Keys: 0 / 1 / 2 grade, S skip, B back, N next unanswered. Streamlit is not a project
+dependency: it stays out of uv.lock, so the evaluation's manifests stay clean. Settings
+(localhost only, no usage stats) are in backend/.streamlit/config.toml.
+"""
+
+from __future__ import annotations
+
+import argparse
+import html
+import json
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # streamlit adds eval/, not backend/
+
+import streamlit as st  # noqa: E402
+
+from eval.audit import (  # noqa: E402
+    AUDIT,
+    N_AUDIT,
+    answer_row,
+    last_actions,
+    next_open,
+    passage,
+    sample,
+)
+from eval.grade import QRELS, RUBRIC_V1, read_jsonl  # noqa: E402
+from eval.questionset import SET_V2, load_set  # noqa: E402
+from eval.sections import DEFAULT_PAYLOADS, load_units  # noqa: E402
+
+GRADE_BUTTONS = (
+    (0, "0 · not useful"),
+    (1, "1 · on topic, no answer"),
+    (2, "2 · states the answer"),
+)
+FRESH_S = 120  # a labels file changed this recently may still be growing
+
+
+def _args() -> argparse.Namespace:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--qrels", type=Path, default=QRELS)
+    ap.add_argument("--out", type=Path, default=AUDIT)
+    ap.add_argument("--n", type=int, default=N_AUDIT)
+    ap.add_argument("--set", type=Path, default=SET_V2)
+    ap.add_argument("--payloads", type=Path, default=DEFAULT_PAYLOADS)
+    return ap.parse_known_args(sys.argv[1:])[0]
+
+
+@st.cache_resource(show_spinner="Loading passages…")
+def _units(payloads: str):
+    return load_units(Path(payloads))[0]
+
+
+@st.cache_resource
+def _questions(path: str) -> dict:
+    return {q["id"]: q for q in load_set(Path(path))["questions"]}
+
+
+def _answer(items: list, out: Path, grade: int | None) -> None:
+    i = st.session_state.i
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(answer_row(items[i], grade)) + "\n")
+    answered = {(r["qid"], r["unit"]) for r in read_jsonl(out)}
+    st.session_state.i = next_open(items, answered, i + 1)
+
+
+def _back() -> None:
+    st.session_state.i = max(0, st.session_state.i - 1)
+
+
+def _forward(items: list, out: Path) -> None:
+    answered = {(r["qid"], r["unit"]) for r in read_jsonl(out)}
+    st.session_state.i = next_open(items, answered, st.session_state.i + 1)
+
+
+def _box(inner: str) -> str:
+    return (
+        '<div style="border:1px solid rgba(128,128,128,.4);border-radius:8px;padding:12px 14px">'
+        f"{inner}</div>"
+    )
+
+
+def main() -> None:
+    args = _args()
+    st.set_page_config(page_title="Grader audit", layout="centered")
+
+    if "audit_items" not in st.session_state:  # drawn once per session, like the terminal tool
+        st.session_state["audit_items"] = sample(read_jsonl(args.qrels), n=args.n)
+    items: list = st.session_state["audit_items"]
+    actions = last_actions(read_jsonl(args.out))
+    if "i" not in st.session_state:
+        st.session_state.i = next_open(items, set(actions), 0)
+    i: int = st.session_state.i
+
+    if args.qrels.exists() and time.time() - args.qrels.stat().st_mtime < FRESH_S:
+        st.warning(
+            "The grader's labels changed in the last two minutes: grading may still be running. "
+            "The sample is drawn from the finished labels, so wait until grading is done."
+        )
+    if not items:
+        st.error(f"No grader labels in {args.qrels}.")
+        return
+
+    done = sum(1 for it in items if it in actions)
+    st.progress(done / len(items), text=f"{done} of {len(items)} answered")
+
+    if i >= len(items):
+        st.success(f"All {len(items)} passages answered. Saved to {args.out.name}.")
+        st.button("Back", on_click=_back, shortcut="B")
+        return
+
+    qid, uid = items[i]
+    q, p = _questions(str(args.set))[qid], passage(_units(str(args.payloads))[uid])
+    st.caption(f"Passage {i + 1} of {len(items)}")
+    if q.get("history"):
+        st.html(
+            _box(
+                '<div style="opacity:.7;font-size:.85em">Conversation so far</div>'
+                f'<div style="white-space:pre-wrap">{html.escape(q["history"])}</div>'
+            )
+        )
+    st.html(f'<h3 style="margin:.4em 0">{html.escape(q["question"])}</h3>')
+    st.html(
+        _box(
+            '<div style="opacity:.7;font-size:.85em">'
+            f"Page: <b>{html.escape(p['title'])}</b> · Path: {html.escape(p['path'])} · "
+            f"Section: <b>{html.escape(p['section'])}</b> · "
+            f'<a href="{html.escape(p["url"])}" target="_blank" rel="noopener">wiki page</a></div>'
+            '<div style="white-space:pre-wrap;margin-top:8px;max-height:50vh;overflow:auto">'
+            f"{html.escape(p['text'])}</div>"
+        )
+    )
+
+    previous = actions.get(items[i])
+    if previous is not None:
+        st.info(f"Your earlier answer: {'skipped' if previous == 'skip' else previous}")
+    st.html(
+        '<div style="opacity:.8;font-size:.9em;white-space:pre-wrap">'
+        f"{html.escape(RUBRIC_V1)}</div>"
+    )
+    cols = st.columns(len(GRADE_BUTTONS))
+    for col, (grade, label) in zip(cols, GRADE_BUTTONS, strict=True):
+        col.button(
+            label,
+            on_click=_answer,
+            args=(items, args.out, grade),
+            shortcut=str(grade),
+            width="stretch",
+            type="primary" if previous == grade else "secondary",
+        )
+    nav = st.columns(3)
+    nav[0].button("Skip", on_click=_answer, args=(items, args.out, None), shortcut="S")
+    nav[1].button("Back", on_click=_back, shortcut="B", disabled=i == 0)
+    nav[2].button(
+        "Next unanswered",
+        on_click=_forward,
+        args=(items, args.out),
+        shortcut="N",
+        disabled=previous is None,
+    )
+
+
+main()

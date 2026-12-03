@@ -27,6 +27,7 @@ frontend
 # Dev-only: evals, docs, scratch outputs. (backend/alembic stays: the image
 # runs its own migrations.)
 backend/eval
+backend/.streamlit
 *.md
 router_output.txt
 pipeline_output.txt

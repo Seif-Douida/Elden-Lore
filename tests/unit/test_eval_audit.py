@@ -5,7 +5,19 @@ from collections import Counter
 
 import pytest
 
-from eval.audit import agreement, latest, merged, render, run_audit, sample
+from eval.audit import (
+    agreement,
+    answer_row,
+    last_actions,
+    latest,
+    merged,
+    next_open,
+    passage,
+    render,
+    run_audit,
+    sample,
+)
+from eval.grade import TEXT_CAP
 from eval.sections import build_units
 
 
@@ -76,6 +88,46 @@ def test_the_audit_loop_saves_skips_goes_back_quits_and_resumes(tmp_path):
     shown.clear()
     run_audit(items, lambda item, i, n: shown.append(item) or "", lambda: "q", out)
     assert shown == [("q2", "c")]  # resumes at the first unanswered item
+
+
+ITEMS = [("q1", "a"), ("q1", "b"), ("q2", "c"), ("q3", "d")]
+
+
+def test_next_open_goes_to_the_next_unanswered_item():
+    assert next_open(ITEMS, {("q1", "a"), ("q1", "b")}, start=1) == 2
+
+
+def test_next_open_wraps_round_to_an_earlier_unanswered_item():
+    # re-answering near the end after going back: the item left open earlier comes next
+    assert next_open(ITEMS, {("q1", "a"), ("q2", "c"), ("q3", "d")}, start=3) == 1
+
+
+def test_next_open_is_the_end_once_every_item_is_answered():
+    assert next_open(ITEMS, set(ITEMS), start=0) == len(ITEMS)
+
+
+def test_answer_row_records_a_grade_or_a_skip():
+    graded, skipped = answer_row(("q1", "a"), 2), answer_row(("q1", "a"), None)
+    assert (graded["qid"], graded["unit"], graded["grade"]) == ("q1", "a", 2)
+    assert "skip" not in graded and graded["at"].endswith("+00:00")
+    assert skipped["skip"] is True and "grade" not in skipped
+    assert latest([graded, skipped]) == {}  # a later skip withdraws the grade
+
+
+def test_last_actions_keep_the_latest_answer_including_a_skip():
+    rows = [answer_row(("q1", "a"), 2), answer_row(("q1", "b"), None), answer_row(("q1", "a"), 0)]
+    assert last_actions(rows) == {("q1", "a"): 0, ("q1", "b"): "skip"}
+
+
+def test_passage_is_what_the_grader_saw():
+    long = build_units(
+        [{"url": "https://w/X", "title": "X", "section_heading": "S", "raw_text": "w " * TEXT_CAP}]
+    )
+    uid = long.unit_of("https://w/X", "S")
+    p = passage(long[uid])
+    assert p["text"] == long[uid].text[:TEXT_CAP] + " [truncated]"
+    assert (p["title"], p["path"], p["section"], p["url"]) == ("X", "-", "S", "https://w/X")
+    assert passage(UNITS[UID])["path"] == "Bosses"
 
 
 def test_unknown_keys_are_asked_again(tmp_path):

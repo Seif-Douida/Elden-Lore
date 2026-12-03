@@ -57,19 +57,30 @@ def sample(rows: list[dict], n: int = N_AUDIT, seed: int = SEED) -> list[tuple[s
     return picked
 
 
-def render(q: dict, unit, position: int, total: int) -> str:
+def passage(unit) -> dict:
+    """A passage as the grader saw it: page, path, section, url, text capped at TEXT_CAP."""
     text = unit.text if len(unit.text) <= TEXT_CAP else unit.text[:TEXT_CAP] + " [truncated]"
+    return {
+        "title": unit.title,
+        "path": " > ".join(unit.breadcrumb) or "-",
+        "section": unit.heading,
+        "url": unit.url,
+        "text": text,
+    }
+
+
+def render(q: dict, unit, position: int, total: int) -> str:
+    p = passage(unit)
     lines = [f"\n==== {position} / {total} " + "=" * 50]
     if q.get("history"):
         lines += ["Conversation so far:", q["history"], ""]
     lines += [
         f"QUESTION: {q['question']}",
         "",
-        f"Page: {unit.title} | Path: {' > '.join(unit.breadcrumb) or '-'}"
-        f" | Section: {unit.heading}",
-        unit.url,
+        f"Page: {p['title']} | Path: {p['path']} | Section: {p['section']}",
+        p["url"],
         "",
-        text,
+        p["text"],
         "",
         "Grade: 2 = states the answer (or a needed part) | 1 = on topic, answer not in it | "
         "0 = not useful",
@@ -86,6 +97,30 @@ def latest(audit_rows: list[dict]) -> dict[tuple[str, str], int]:
     return {k: v for k, v in out.items() if v is not None}
 
 
+def last_actions(audit_rows: list[dict]) -> dict[tuple[str, str], int | str]:
+    """(qid, unit) → the maintainer's last answer, "skip" included (shown on going back)."""
+    return {(r["qid"], r["unit"]): "skip" if r.get("skip") else r["grade"] for r in audit_rows}
+
+
+def answer_row(item: tuple[str, str], grade: int | None) -> dict:
+    """One line of the audit file: a grade 0/1/2, or a skip when grade is None."""
+    qid, unit = item
+    row: dict = {"qid": qid, "unit": unit, "at": datetime.now(UTC).isoformat(timespec="seconds")}
+    if grade is None:
+        row["skip"] = True
+    else:
+        row["grade"] = grade
+    return row
+
+
+def next_open(items: list[tuple[str, str]], answered: set, start: int) -> int:
+    """The first unanswered item from `start` on, else the first before it, else the end."""
+    for i in [*range(start, len(items)), *range(min(start, len(items)))]:
+        if items[i] not in answered:
+            return i
+    return len(items)
+
+
 def run_audit(
     items: list[tuple[str, str]],
     show: Callable[[tuple[str, str], int, int], str],
@@ -93,22 +128,16 @@ def run_audit(
     out_path: Path,
 ) -> None:
     answered = {(r["qid"], r["unit"]) for r in read_jsonl(out_path)}
-    i = next((n for n, it in enumerate(items) if it not in answered), len(items))
+    i = next_open(items, answered, 0)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with out_path.open("a", encoding="utf-8") as f:
         while i < len(items):
             print(show(items[i], i + 1, len(items)))
             key = read_key().strip().lower()
-            qid, unit = items[i]
-            row: dict = {
-                "qid": qid,
-                "unit": unit,
-                "at": datetime.now(UTC).isoformat(timespec="seconds"),
-            }
             if key in ("0", "1", "2"):
-                row["grade"] = int(key)
+                row = answer_row(items[i], int(key))
             elif key == "s":
-                row["skip"] = True
+                row = answer_row(items[i], None)
             elif key == "b":
                 i = max(0, i - 1)
                 continue
