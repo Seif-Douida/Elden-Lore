@@ -109,6 +109,57 @@ def test_parse_grades_rejects_bad_output(text):
         parse_grades(text, 2)
 
 
+def test_parse_grades_reads_a_list_of_one_entry_objects():
+    # gemini-3.5-flash-lite answered user_greatsword's batch this way, twice, at temperature 0
+    text = '[{"P1": {"grade": 0, "reason": "a"}}, {"P2": {"grade": 2, "reason": "b"}}]'
+    assert parse_grades(text, 2) == {1: (0, "a"), 2: (2, "b")}
+
+
+def test_parse_grades_rejects_a_list_that_repeats_a_passage():
+    text = '[{"P1": {"grade": 0}}, {"P1": {"grade": 2}}, {"P2": {"grade": 1}}]'
+    with pytest.raises(ValueError):
+        parse_grades(text, 2)
+
+
+def one_short_model(fail_alone=()):
+    """Answers every batch of 2+ passages one passage short (as on user_scadutree_shadow_keep);
+    a single passage is graded 2, unless its page is in `fail_alone`."""
+    calls = []
+
+    def invoke(prompt):
+        n = prompt.count("[P")
+        calls.append(n)
+        if n > 1 or any(page in prompt for page in fail_alone):
+            return json.dumps({f"P{i}": {"grade": 1, "reason": "r"} for i in range(1, n)})
+        return json.dumps({"P1": {"grade": 2, "reason": "alone"}})
+
+    return invoke, calls
+
+
+def test_a_batch_that_fails_twice_is_split_and_each_half_graded(tmp_path):
+    out = tmp_path / "q.jsonl"
+    invoke, calls = one_short_model()
+    stats = run_grading(
+        {"q1": Q}, [("q1", [U1, U2])], UNITS, invoke, out, model="m", thinking="low", pace_s=0
+    )
+    assert calls == [2, 2, 1, 1]  # the batch twice, then each half
+    rows = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    assert {(r["unit"], r["grade"]) for r in rows} == {(U1, 2), (U2, 2)}
+    assert stats == {"batches": 1, "labelled": 2, "failed_batches": 0, "skipped": 0}
+
+
+def test_after_a_split_a_passage_that_still_fails_stays_unlabelled(tmp_path):
+    out = tmp_path / "q.jsonl"
+    invoke, calls = one_short_model(fail_alone=("Long Page",))
+    stats = run_grading(
+        {"q1": Q}, [("q1", [U1, U2])], UNITS, invoke, out, model="m", thinking="low", pace_s=0
+    )
+    assert calls == [2, 2, 1, 1, 1]
+    rows = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    assert [r["unit"] for r in rows] == [U1]
+    assert stats == {"batches": 1, "labelled": 1, "failed_batches": 1, "skipped": 0}
+
+
 def fake_model(responses):
     calls = []
 

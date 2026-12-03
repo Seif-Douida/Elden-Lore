@@ -113,6 +113,14 @@ def parse_grades(text: str, n: int) -> dict[int, tuple[int, str]]:
         data = json.loads(_FENCE.sub("", text.strip()))
     except json.JSONDecodeError as e:
         raise ValueError(f"not JSON: {e}") from e
+    if isinstance(data, list) and all(isinstance(x, dict) for x in data):
+        merged: dict = {}  # [{"P1": ...}, {"P2": ...}]: the same answer in another shape
+        for x in data:
+            for k, v in x.items():
+                if k in merged:
+                    raise ValueError(f"{k} repeated")
+                merged[k] = v
+        data = merged
     if not isinstance(data, dict):
         raise ValueError("expected a JSON object")
     out: dict[int, tuple[int, str]] = {}
@@ -157,6 +165,25 @@ def _call(invoke, prompt, sleep):
     raise AssertionError("unreachable")
 
 
+def _grade_units(q: dict, batch_units: list, ask: Callable[[str], str]):
+    """([(unit, grade, reason)], parts left unlabelled). A batch is asked twice; if both
+    answers are malformed it is split in half and each half graded the same way, so a
+    dropped passage is never guessed at. A single passage that fails twice stays unlabelled."""
+    prompt = build_prompt(q, batch_units)
+    for _ in range(2):
+        try:
+            grades = parse_grades(ask(prompt), len(batch_units))
+            return [(u, *grades[i]) for i, u in enumerate(batch_units, 1)], 0
+        except ValueError:
+            continue
+    if len(batch_units) == 1:
+        return [], 1
+    mid = len(batch_units) // 2
+    first, failed_first = _grade_units(q, batch_units[:mid], ask)
+    second, failed_second = _grade_units(q, batch_units[mid:], ask)
+    return first + second, failed_first + failed_second
+
+
 def run_grading(
     questions: dict[str, dict],
     batch_list: list[tuple[str, list[str]]],
@@ -171,39 +198,35 @@ def run_grading(
 ) -> dict:
     """Grade every batch, appending one label per unit to `out_path`. Units already
     labelled there are skipped (resume). Bad output is retried once; a batch that fails
-    twice stays unlabelled (judged@k shows it). A rate limit waits and retries; if it
-    persists (the day's quota) the run stops with the labels so far saved."""
+    twice is split in half and the halves graded the same way; a single passage that fails
+    twice stays unlabelled (judged@k shows it; `failed_batches` counts such parts). A rate
+    limit waits and retries; if it persists (the day's quota) the run stops with the labels
+    so far saved."""
     done = {(r["qid"], r["unit"]) for r in read_jsonl(out_path)}
     out_path.parent.mkdir(parents=True, exist_ok=True)
     stats = {"batches": 0, "labelled": 0, "failed_batches": 0, "skipped": 0}
     last_start: float | None = None
+
+    def ask(prompt: str) -> str:
+        nonlocal last_start
+        if last_start is not None and pace_s > 0:
+            wait = pace_s - (clock() - last_start)
+            if wait > 0:
+                sleep(wait)
+        last_start = clock()
+        return _call(invoke, prompt, sleep)
+
     with out_path.open("a", encoding="utf-8") as f:
         for qid, unit_ids in batch_list:
             todo = [u for u in unit_ids if (qid, u) not in done]
             if not todo:
                 stats["skipped"] += 1
                 continue
-            q, batch_units = questions[qid], [units[u] for u in todo]
-            prompt = build_prompt(q, batch_units)
-            grades = None
-            for _ in range(2):
-                if last_start is not None and pace_s > 0:
-                    wait = pace_s - (clock() - last_start)
-                    if wait > 0:
-                        sleep(wait)
-                last_start = clock()
-                try:
-                    grades = parse_grades(_call(invoke, prompt, sleep), len(todo))
-                    break
-                except ValueError:
-                    continue
+            graded, failed = _grade_units(questions[qid], [units[u] for u in todo], ask)
             stats["batches"] += 1
-            if grades is None:
-                stats["failed_batches"] += 1
-                continue
+            stats["failed_batches"] += failed
             at = datetime.now(UTC).isoformat(timespec="seconds")
-            for i, u in enumerate(batch_units, 1):
-                grade, reason = grades[i]
+            for u, grade, reason in graded:
                 row = {
                     "qid": qid,
                     "unit": u.id,
