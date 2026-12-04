@@ -12,6 +12,7 @@ BUILDS_DIR = DATA_DIR / "builds"
 DISCOVERED_FILE = DATA_DIR / "discovered_urls.jsonl"
 OLD_CHUNKS_FILE = DATA_DIR / "chunks.jsonl"  # today's corpus, for the report's diff
 EMBED_CACHE_FILE = DATA_DIR / "embed_cache.sqlite"
+SNAPSHOTS_DIR = DATA_DIR / "snapshots"  # gitignored, like all of data/
 
 BUILD_ID_RE = re.compile(r"^[a-z0-9_]+$")
 

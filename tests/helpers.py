@@ -387,3 +387,59 @@ def write_cache(cache_dir, url: str, html: str, mtime: float | None = None):
     if mtime is not None:
         os.utime(path, (mtime, mtime))
     return path
+
+
+# ── Corpus builds: embed / load (data_pipeline/corpus) ───────────────────────
+
+
+def synthetic_chunk(i: int, title: str | None = None) -> dict:
+    """A chunk row in the build's JSON shape with synthetic text; chunk_id = i + 1 in hex."""
+    title = title or f"Page {i}"
+    return {
+        "chunk_id": f"{i + 1:016x}",
+        "text": f"[{title}]\nSynthetic passage {i}.",
+        "raw_text": f"Synthetic passage {i}.",
+        "url": wiki_url(title),
+        "title": title,
+        "category": "item",
+        "doc_type": "page",
+        "breadcrumb": [],
+        "section_heading": "Overview",
+        "chunk_type": "body",
+        "entities": [title],
+        "image_url": None,
+        "source_type": "wiki",
+        "facets": {"dlc": False, "subject": title},
+        "stats": {},
+    }
+
+
+def unit_vectors_for(texts: list[str], dim: int = 768):
+    """A fake bge encoder: one deterministic unit vector per text."""
+    import hashlib
+
+    import numpy as np
+
+    rows = []
+    for text in texts:
+        seed = int(hashlib.sha256(text.encode()).hexdigest()[:8], 16)
+        v = np.random.default_rng(seed).normal(size=dim)
+        rows.append(v / np.linalg.norm(v))
+    return np.asarray(rows, dtype=np.float32)
+
+
+def make_embedded_build(root, build_id: str, chunks: list[dict]):
+    """builds/<build_id>/ under `root` with chunks.jsonl and a finished embeddings/."""
+    from pathlib import Path
+
+    from corpus import build, embed
+
+    out = Path(root) / "builds" / build_id
+    out.mkdir(parents=True)
+    build.write_jsonl(out / "chunks.jsonl", chunks)
+    cache = embed.EmbedCache(Path(root) / f"embed_cache_{build_id}.sqlite")
+    try:
+        embed.embed_build(out, unit_vectors_for, cache)
+    finally:
+        cache.close()
+    return out
