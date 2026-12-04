@@ -186,6 +186,24 @@ def test_the_report_shows_an_earlier_audit_round_that_failed():
     assert "preregistration-v2.md `aaaaaaa`, preregistration-v3.md `bbbbbbb`" in text
 
 
+def test_the_report_rounds_agreement_per_grader_grade():
+    rows = [row(f"d{i}", "dev", "passage", lists(0.1 * i, 0.5, 0.6, 0.4)) for i in range(1, 4)]
+    s = summarise(rows, n_boot=200)
+    s["grader"] = {
+        "n": 100,
+        "kappa": 0.71,
+        "kappa_lo": 0.57,
+        "kappa_hi": 0.82,
+        "G": "pass",
+        "raw_agreement": 0.73,
+        "reweighted_agreement": 0.794,
+        "per_grade": {"0": 0.8823529411764706, "1": 2 / 3, "2": None},
+    }
+    text = render_report(s)
+    assert "per grader grade 0: 0.88, 1: 0.67, 2: n/a." in text
+    assert "0.8823529411764706" not in text
+
+
 def test_the_report_states_every_verdict():
     rows = [row(f"d{i}", "dev", "passage", lists(0.1 * i, 0.5, 0.6, 0.4)) for i in range(1, 4)]
     s = summarise(rows, n_boot=200)

@@ -16,6 +16,7 @@ eval/qrels/v2_audit2.jsonl; G and the final labels use round 2 only.
   uv run python -m eval.audit            # grade: 0 / 1 / 2, s skip, b back, q quit (+ Enter)
   uv run python -m eval.audit --report   # agreement only (round 2)
   uv run python -m eval.audit --report --out eval/qrels/v2_audit.jsonl   # round 1
+  uv run python -m eval.audit --report --also eval/qrels/v2_audit.jsonl  # both rounds (300)
 """
 
 from __future__ import annotations
@@ -229,6 +230,13 @@ def main(argv: list[str] | None = None) -> int:
         help="answer file of an earlier round (default: round 1)",
     )
     ap.add_argument("--report", action="store_true", help="print agreement and exit")
+    ap.add_argument(
+        "--also",
+        type=Path,
+        action="append",
+        default=[],
+        help="another round's answer file, pooled with --out in the agreement",
+    )
     args = ap.parse_args(argv)
     sys.stdout.reconfigure(errors="replace")
 
@@ -243,7 +251,8 @@ def main(argv: list[str] | None = None) -> int:
             lambda: input("> "),
             args.out,
         )
-    print(json.dumps(agreement(rows, read_jsonl(args.out)), indent=1))
+    answers = [r for p in (args.out, *args.also) for r in read_jsonl(p)]
+    print(json.dumps(agreement(rows, answers), indent=1))
     return 0
 
 

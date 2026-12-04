@@ -247,9 +247,13 @@ def render_report(s: dict) -> str:
             f"on {g['n']} audited units → **{g.get('G', '?')}** (threshold {G_KAPPA:.2f})."
         )
         if "raw_agreement" in g:
+            per_grade = ", ".join(
+                f"{grade}: {'n/a' if v is None else f'{v:.2f}'}"
+                for grade, v in g["per_grade"].items()
+            )
             out.append(
                 f"Raw agreement {g['raw_agreement']:.2f}; reweighted to the pool's grade mix "
-                f"{g['reweighted_agreement']:.2f}; per grader grade {g['per_grade']}."
+                f"{g['reweighted_agreement']:.2f}; per grader grade {per_grade}."
             )
     else:
         out.append("Audit not run: results are unvalidated.")

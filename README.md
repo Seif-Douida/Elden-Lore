@@ -53,7 +53,7 @@ Question
 
 **Design choices worth calling out**
 
-- **No neural reranker.** A cross-encoder was tested and dropped — it over-weighted vocabulary overlap. Retrieval uses a small **additive structural boost** so the vector score still dominates.
+- **No neural reranker.** A cross-encoder was tested and dropped — it over-weighted vocabulary overlap. Retrieval uses a small **additive structural boost** so the vector score still dominates. The retrieval evaluation below measured it ahead of production retrieval (H3), so that decision is open again.
 - **Index-based entity disambiguation.** When candidates are ambiguous, the LLM picks a *numbered* option and we map the index back to the exact string — so it's structurally impossible to paraphrase an entity name.
 - **Facets baked into the payload.** Weapon/armor/spell stat cards are parsed into flat, indexed facets so relational filtering and superlatives are exact.
 
@@ -101,12 +101,12 @@ pick:     gemini-decision-1 ─▶ the router chain
 
 ### Tests
 
-449 tests run in CI ([`ci.yml`](.github/workflows/ci.yml)) on every push and pull request.
-Counted on 2026-12-02:
+568 tests run in CI ([`ci.yml`](.github/workflows/ci.yml)) on every push and pull request.
+Counted on 2026-12-04:
 
 | Suite | Tests | What it covers |
 |---|---|---|
-| Backend unit | 370 | router guards, entity resolver, retriever filters, LLM fallback chain, API limits and identity, SSE events, eval metrics. No network, GPU, LLM or Qdrant. One known chunker bug is pinned as an expected failure. |
+| Backend unit | 489 | router guards, entity resolver, retriever filters, LLM fallback chain, API limits and identity, SSE events, eval metrics. No network, GPU, LLM or Qdrant. One known chunker bug is pinned as an expected failure. |
 | Backend integration | 22 | retrieval against a real Qdrant; the daily budget and retention against a real Postgres |
 | Server without torch | 23 | the API imports without the data-pipeline libraries; ONNX query vectors match committed PyTorch reference vectors |
 | Frontend unit (Vitest) | 18 | the SSE parser, the visitor id, error messages |
@@ -167,9 +167,76 @@ gains are the image size, no CUDA or PyTorch, and native arm64 packages for the 
 
 [`backend/eval/`](backend/eval/) runs a frozen question set through the production pipeline,
 one question at a time, and commits every run ([`runs/`](backend/eval/runs/),
-[`ledger.jsonl`](backend/eval/ledger.jsonl)). Retrieval is scored at page level for now: a
-retrieved passage counts when its page title names the expected entity. Graded,
-section-level relevance labels (Recall@k, nDCG) are the next evaluation milestone.
+[`ledger.jsonl`](backend/eval/ledger.jsonl)). These runs score retrieval at page level: a
+retrieved passage counts when its page title names the expected entity. Section-level graded
+scoring is below.
+
+### Retrieval evaluation
+
+Does retrieval hand the answer model the passages that hold the answer? The rules were
+committed before any relevance label or score existed:
+[`preregistration-v2.md`](backend/eval/preregistration-v2.md), amended by
+[`preregistration-v3.md`](backend/eval/preregistration-v3.md). The saved router decisions,
+ranked lists, labels and the full report are committed in [`backend/eval/`](backend/eval/)
+([report](backend/eval/runs/20261203-1652_baseline/report.md)).
+
+- **Questions:** 144 ([`sets/v2.json`](backend/eval/sets/v2.json)), about 2/3 `dev` and 1/3
+  `test`. Rules are judged on the 84 `dev` questions whose answer lives in passages.
+- **Setups**, all replaying the same saved router decision: `vector` (the question as typed,
+  vector search only), `filters` (the router's rewritten question and production filters),
+  `boost` (production retrieval as served) and `rerank` (`filters` re-scored by a cross-encoder
+  that exists only in the evaluation). Each also runs with hand-checked routing, which prices
+  the router's mistakes.
+- **Labels:** every wiki section any setup ranked in its top 20 (3,950 across 139 questions;
+  identical sections count once) was graded by `gemini-3.5-flash-lite` with a fixed rubric:
+  2 = contains the answer, 1 = useful background, 0 = not useful. Re-grading a random 10% in a
+  new order agreed at kappa 0.79.
+
+| Rule (set before the run) | Measured | Result |
+|---|---|---|
+| G: the grader can be trusted | kappa (quadratic) between the grader and blind hand grades; 300 passages audited in two batches, the verdict uses the second (100). The first 200 alone: 0.59 ([v3](backend/eval/preregistration-v3.md)) | 0.62 [0.54, 0.70] on all 300; second batch 0.71 [0.57, 0.82]: **pass** |
+| H1: filters earn their place | `filters − vector`; pass if the lower bound is above 0 | +0.078 [+0.023, +0.135]: **pass** |
+| H2: the additive boost | `boost − filters`; helps, hurts, harmless (lower bound above −0.02) or inconclusive | −0.002 [−0.029, +0.029]: **inconclusive** |
+| H3: no neural reranker | `rerank − boost`; a lower bound above 0 reopens the decision | +0.067 [+0.029, +0.106]: **reopened** |
+
+H1 to H3 compare nDCG@8 on `dev` with the router's actual decisions. Brackets are 95%
+bootstrap intervals over questions (10,000 resamples, paired for differences). H3 reopens the
+decision not to serve a reranker; that decision is open.
+
+| Setup (`dev`, actual routing) | nDCG@8 | Recall@8 | MRR@8 |
+|---|---|---|---|
+| `vector` | 0.498 [0.440, 0.555] | 0.497 | 0.630 |
+| `filters` | 0.577 [0.526, 0.625] | 0.542 | 0.798 |
+| `boost` (production) | 0.575 [0.528, 0.621] | 0.528 | 0.785 |
+| `rerank` | 0.642 [0.593, 0.689] | 0.607 | 0.797 |
+
+Recall and MRR intervals are in the report. Using hand-checked routing instead of the router's
+own changes the production setup's nDCG@8 by −0.002 [−0.033, +0.027]: on `dev`, the router's
+mistakes cost no measurable retrieval quality (on these 84 questions it picks the right intent
+for 91% and the right entity for 85%). On the 42 held-out `test` questions the production setup scores
+nDCG@8 0.563 [0.493, 0.630] and Recall@8 0.470 [0.390, 0.552]. 3 `dev` questions had no answer
+anywhere in the pool and are left out of Recall and MRR (one also out of nDCG); the report
+lists them as corpus gaps.
+
+Notes on the run (details in v3):
+
+- The router was recorded on `gemini-3.5-flash-lite` alone (production's first model), with a
+  20 s deadline and failed calls retried after 65 s. An earlier recording ran while Gemini was
+  degraded, errored on 88 of 144 questions and is kept as a void record
+  ([`routing/20261203-1519/`](backend/eval/routing/20261203-1519/)).
+- `vector` and `filters` were ranked through the retriever's no-boost path, which fetches 20
+  passages and then drops duplicates (`boost` and `rerank` fetch 40 first), so many of their
+  lists are shorter than 20 and the label pool is a little smaller than planned. In the main
+  comparison two `filters` lists hold 7 passages instead of 8; even if each missing slot held
+  the best possible passage, no verdict changes. The next run fetches 40 for every setup.
+- The grader's reply parser accepts a list-shaped reply, and a batch that fails twice is split
+  in half and graded again. The prompt did not change.
+- Grading ran on a separate Google project's key, so it never used the live site's quota.
+- To re-score from the committed files, from `backend/`:
+  `uv run python -m eval.score --run eval/runs/20261203-1652_baseline` (no LLM or Qdrant
+  needed). It refuses to run if either pre-registration file is uncommitted or modified.
+- Manifest hashes are taken over LF line endings, so they match on any checkout. The older
+  M3c ledger hashed `sets/v1.json` as raw CRLF bytes and matches only a Windows checkout.
 
 ---
 
@@ -260,7 +327,7 @@ tests/
 
 ## Future work
 
-- **Retrieval evaluation (next)** — section-level graded relevance labels, Recall@k and nDCG with bootstrap confidence intervals, pass rules committed before the first scored run, and ablations (filters, boost, the removed reranker).
+- **Reranker decision** — H3 found a cross-encoder ahead of production retrieval; deciding whether to serve it (ONNX on the CPU server, latency on the VM).
 - **Corpus audit and re-chunk** — compare the corpus with the live wiki (coverage, edits since July 2026, DLC labels), remove duplicate pages, and fix the chunker's token-budget bug.
 - **YouTube transcript ingestion** — pull transcripts from lore channels (VaatiVidya, etc.) into the corpus so the bot can draw on community lore interpretation, not just the wiki's factual pages. This is the biggest planned expansion of the knowledge base.
 - **Optional sign-in** — visitors get an anonymous per-browser identity today; signing in would carry history across devices (the schema already keys conversations by user).

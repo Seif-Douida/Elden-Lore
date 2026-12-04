@@ -187,6 +187,22 @@ def test_agreement_reports_kappa_confusion_and_reweighted_agreement():
     assert rep["kappa"] <= 1 and rep["kappa_lo"] <= rep["kappa"] <= rep["kappa_hi"]
 
 
+def test_the_report_pools_another_rounds_answers(tmp_path, capsys):
+    from eval.audit import main
+
+    rows = qrels(3, 3, 3)
+    q, a, b = tmp_path / "qrels.jsonl", tmp_path / "r1.jsonl", tmp_path / "r2.jsonl"
+    q.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    for path, part in ((a, rows[:4]), (b, rows[4:])):
+        answers = [answer_row((r["qid"], r["unit"]), r["grade"]) for r in part]
+        path.write_text("".join(json.dumps(x) + "\n" for x in answers), encoding="utf-8")
+
+    main(["--report", "--qrels", str(q), "--out", str(a)])
+    assert json.loads(capsys.readouterr().out)["n"] == 4
+    main(["--report", "--qrels", str(q), "--out", str(a), "--also", str(b)])
+    assert json.loads(capsys.readouterr().out)["n"] == 9
+
+
 def test_merged_labels_take_the_maintainers_grade():
     rows = [label("q", "a", 2), label("q", "b", 1)]
     out = merged(rows, [{"qid": "q", "unit": "b", "grade": 0}])
