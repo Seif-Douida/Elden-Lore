@@ -257,3 +257,64 @@ def test_superlative_with_unknown_group_ranks_category_wide():
 def test_timings_are_recorded():
     result, _, _ = run(make_decision())
     assert set(result.timings) == {"router_ms", "retrieval_ms"}
+
+
+# ── retrieve_for: replay a saved decision (retrieval eval, M5a) ───────────────
+
+
+class _NoRouter:
+    def route(self, *_a, **_k):
+        raise AssertionError("retrieve_for must not call the router")
+
+
+def replay(decision, *, boost=True, k=8, question="q", retriever=None):
+    retriever = retriever or FakeRetriever(retrieve_results=[[make_chunk("Hit")]])
+    pipe = Pipeline(router=_NoRouter(), retriever=retriever)
+    return pipe.retrieve_for(question, decision, k=k, boost=boost), retriever
+
+
+def test_retrieve_for_replays_a_decision_without_routing():
+    result, r = replay(make_decision(entity_focus=["Malenia"], intent="drops"))
+    assert [c.title for c in result.chunks] == ["Hit"]
+    assert r.retrieve_calls[0]["entities"] == ["Malenia"]
+
+
+def test_retrieve_for_with_boost_passes_what_run_passes():
+    decision = make_decision(entity_focus=["Malenia"], intent="drops")
+    _, served = run(decision)[:2]
+    _, replayed = replay(decision)
+    assert replayed.retrieve_calls == served.retrieve_calls
+
+
+def test_retrieve_for_without_boost_turns_every_boost_off():
+    _, r = replay(make_decision(entity_focus=["Malenia"], intent="drops"), boost=False)
+    call = r.retrieve_calls[0]
+    assert call["boost_section"] is False
+    assert call["boost_breadcrumb"] is False
+    assert call["boost_chunktype"] is False
+    assert call["diversity_penalty"] is False
+    assert call["subject_boost"] is False
+    assert call["entities"] == ["Malenia"]  # filters stay
+
+
+def test_retrieve_for_without_boost_keeps_the_entity_fallback():
+    r = FakeRetriever(retrieve_results=[[], [make_chunk("Broad")]])
+    result, r = replay(
+        make_decision(entity_focus=["Nobody"], intent="lore"), boost=False, retriever=r
+    )
+    assert result.entity_fallback is True
+    assert [c.title for c in result.chunks] == ["Broad"]
+    assert r.retrieve_calls[1]["subject_boost"] is False
+
+
+def test_retrieve_for_skips_retrieval_when_the_decision_says_so():
+    result, r = replay(make_decision(needs_retrieval=False))
+    assert result.retrieved is False and result.chunks == []
+    assert r.retrieve_calls == []
+
+
+def test_retrieve_for_depth_overrides_k_but_broad_intents_keep_their_floor():
+    _, r = replay(make_decision(intent="location"), k=20)
+    _, r2 = replay(make_decision(intent="summary"), k=5)
+    assert r.retrieve_calls[0]["k"] == 20
+    assert r2.retrieve_calls[0]["k"] == BROAD_TOP_K

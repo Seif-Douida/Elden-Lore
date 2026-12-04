@@ -1,0 +1,7 @@
+# Streamlit settings for the local eval tools (eval/audit_app.py), read when run from backend/.
+# Not part of the server image (.dockerignore).
+[server]
+address = "127.0.0.1"  # this machine only, never the LAN
+
+[browser]
+gatherUsageStats = false

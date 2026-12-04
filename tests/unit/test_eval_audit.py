@@ -1,0 +1,211 @@
+"""Maintainer's blind audit (eval/audit.py): sample, CLI loop, agreement, merge."""
+
+import json
+from collections import Counter
+
+import pytest
+
+from eval.audit import (
+    AUDIT,
+    EARLIER_AUDITS,
+    N_AUDIT,
+    agreement,
+    answer_row,
+    audited,
+    last_actions,
+    latest,
+    merged,
+    next_open,
+    passage,
+    render,
+    run_audit,
+    sample,
+)
+from eval.grade import TEXT_CAP
+from eval.sections import build_units
+
+
+def label(qid, unit, grade, source="grader", reason="because"):
+    return {"qid": qid, "unit": unit, "grade": grade, "source": source, "reason": reason}
+
+
+def qrels(n0, n1, n2):
+    rows, i = [], 0
+    for grade, n in ((0, n0), (1, n1), (2, n2)):
+        for _ in range(n):
+            rows.append(label(f"q{i % 9}", f"u{i}", grade))
+            i += 1
+    return rows
+
+
+def test_sample_takes_a_third_of_each_grade():
+    picked = sample(qrels(100, 30, 10), n=30, seed=1)
+    grades = {(r["qid"], r["unit"]): r["grade"] for r in qrels(100, 30, 10)}
+    assert Counter(grades[p] for p in picked) == {0: 10, 1: 10, 2: 10}
+
+
+def test_a_short_grade_is_taken_whole_and_the_rest_fill_up():
+    rows = qrels(100, 30, 10)
+    grades = {(r["qid"], r["unit"]): r["grade"] for r in rows}
+    picked = sample(rows, n=60, seed=1)
+    assert Counter(grades[p] for p in picked) == {0: 25, 1: 25, 2: 10}
+    assert len(set(picked)) == 60
+    assert picked == sample(rows, n=60, seed=1)
+
+
+def test_a_second_round_never_draws_a_unit_already_audited():
+    rows = qrels(100, 30, 10)
+    grades = {(r["qid"], r["unit"]): r["grade"] for r in rows}
+    first = sample(rows, n=15, seed=1)
+    second = sample(rows, n=15, seed=1, exclude=set(first))
+    assert not set(first) & set(second)
+    assert Counter(grades[p] for p in second) == {0: 5, 1: 5, 2: 5}
+    assert second == sample(rows, n=15, seed=1, exclude=set(first))
+
+
+def test_audited_reads_every_pair_shown_in_earlier_rounds_skips_included(tmp_path):
+    a, b = tmp_path / "r1.jsonl", tmp_path / "r2.jsonl"
+    a.write_text(
+        json.dumps(answer_row(("q1", "u1"), 2)) + "\n" + json.dumps(answer_row(("q1", "u2"), None)),
+        encoding="utf-8",
+    )
+    b.write_text(json.dumps(answer_row(("q2", "u3"), 0)) + "\n", encoding="utf-8")
+    assert audited([a, b, tmp_path / "missing.jsonl"]) == {("q1", "u1"), ("q1", "u2"), ("q2", "u3")}
+
+
+def test_round_two_has_its_own_file_and_skips_round_one():
+    # pre-registration, amendment 1: round 1 (200, G failed) stays untouched as a record
+    assert AUDIT.name == "v2_audit2.jsonl" and N_AUDIT == 100
+    assert EARLIER_AUDITS == (AUDIT.with_name("v2_audit.jsonl"),)
+
+
+UNITS = build_units(
+    [
+        {
+            "url": "https://w/Malenia",
+            "title": "Malenia Blade of Miquella",
+            "section_heading": "Drops",
+            "raw_text": "Remembrance of the Rot Goddess.",
+            "breadcrumb": ["Bosses"],
+        }
+    ]
+)
+UID = UNITS.unit_of("https://w/Malenia", "Drops")
+
+
+def test_render_is_blind_to_the_graders_grade_and_reason():
+    q = {"id": "q", "question": "What does she drop?", "history": "User: Malenia?\nAssistant: Yes."}
+    text = render(q, UNITS[UID], position=3, total=200)
+    assert "What does she drop?" in text and "User: Malenia?" in text
+    assert "Remembrance of the Rot Goddess." in text and "Malenia Blade of Miquella" in text
+    # render never receives the grader's label; its reason must not leak through the unit
+    assert "because" not in text
+
+
+def test_the_audit_loop_saves_skips_goes_back_quits_and_resumes(tmp_path):
+    out = tmp_path / "audit.jsonl"
+    items = [("q1", "a"), ("q1", "b"), ("q2", "c")]
+    keys = iter(["2", "s", "b", "1", "q"])
+    shown = []
+    run_audit(items, lambda item, i, n: shown.append(item) or "", lambda: next(keys), out)
+    rows = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    assert [(r["unit"], r.get("grade"), r.get("skip", False)) for r in rows] == [
+        ("a", 2, False),
+        ("b", None, True),
+        ("b", 1, False),
+    ]
+    assert latest(rows) == {("q1", "a"): 2, ("q1", "b"): 1}
+    shown.clear()
+    run_audit(items, lambda item, i, n: shown.append(item) or "", lambda: "q", out)
+    assert shown == [("q2", "c")]  # resumes at the first unanswered item
+
+
+ITEMS = [("q1", "a"), ("q1", "b"), ("q2", "c"), ("q3", "d")]
+
+
+def test_next_open_goes_to_the_next_unanswered_item():
+    assert next_open(ITEMS, {("q1", "a"), ("q1", "b")}, start=1) == 2
+
+
+def test_next_open_wraps_round_to_an_earlier_unanswered_item():
+    # re-answering near the end after going back: the item left open earlier comes next
+    assert next_open(ITEMS, {("q1", "a"), ("q2", "c"), ("q3", "d")}, start=3) == 1
+
+
+def test_next_open_is_the_end_once_every_item_is_answered():
+    assert next_open(ITEMS, set(ITEMS), start=0) == len(ITEMS)
+
+
+def test_answer_row_records_a_grade_or_a_skip():
+    graded, skipped = answer_row(("q1", "a"), 2), answer_row(("q1", "a"), None)
+    assert (graded["qid"], graded["unit"], graded["grade"]) == ("q1", "a", 2)
+    assert "skip" not in graded and graded["at"].endswith("+00:00")
+    assert skipped["skip"] is True and "grade" not in skipped
+    assert latest([graded, skipped]) == {}  # a later skip withdraws the grade
+
+
+def test_last_actions_keep_the_latest_answer_including_a_skip():
+    rows = [answer_row(("q1", "a"), 2), answer_row(("q1", "b"), None), answer_row(("q1", "a"), 0)]
+    assert last_actions(rows) == {("q1", "a"): 0, ("q1", "b"): "skip"}
+
+
+def test_passage_is_what_the_grader_saw():
+    long = build_units(
+        [{"url": "https://w/X", "title": "X", "section_heading": "S", "raw_text": "w " * TEXT_CAP}]
+    )
+    uid = long.unit_of("https://w/X", "S")
+    p = passage(long[uid])
+    assert p["text"] == long[uid].text[:TEXT_CAP] + " [truncated]"
+    assert (p["title"], p["path"], p["section"], p["url"]) == ("X", "-", "S", "https://w/X")
+    assert passage(UNITS[UID])["path"] == "Bosses"
+
+
+def test_unknown_keys_are_asked_again(tmp_path):
+    keys = iter(["x", "", "0", "q"])
+    out = tmp_path / "a.jsonl"
+    run_audit([("q", "a")], lambda *a: "", lambda: next(keys), out)
+    assert latest([json.loads(x) for x in out.read_text(encoding="utf-8").splitlines()]) == {
+        ("q", "a"): 0
+    }
+
+
+def test_agreement_reports_kappa_confusion_and_reweighted_agreement():
+    rows = [label("q", "a", 2), label("q", "b", 1), label("q", "c", 0), label("q", "d", 0)]
+    audit = [
+        {"qid": "q", "unit": "a", "grade": 2},
+        {"qid": "q", "unit": "b", "grade": 2},
+        {"qid": "q", "unit": "c", "grade": 0},
+        {"qid": "q", "unit": "d", "skip": True},
+    ]
+    rep = agreement(rows, audit, n_boot=200)
+    assert rep["n"] == 3
+    assert rep["raw_agreement"] == pytest.approx(2 / 3)
+    assert rep["confusion"] == [[1, 0, 0], [0, 0, 1], [0, 0, 1]]  # rows grader, cols maintainer
+    assert rep["per_grade"] == {"0": 1.0, "1": 0.0, "2": 1.0}
+    # pool mix: 0 → 2/4, 1 → 1/4, 2 → 1/4
+    assert rep["reweighted_agreement"] == pytest.approx(0.5 * 1.0 + 0.25 * 0.0 + 0.25 * 1.0)
+    assert rep["kappa"] <= 1 and rep["kappa_lo"] <= rep["kappa"] <= rep["kappa_hi"]
+
+
+def test_the_report_pools_another_rounds_answers(tmp_path, capsys):
+    from eval.audit import main
+
+    rows = qrels(3, 3, 3)
+    q, a, b = tmp_path / "qrels.jsonl", tmp_path / "r1.jsonl", tmp_path / "r2.jsonl"
+    q.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    for path, part in ((a, rows[:4]), (b, rows[4:])):
+        answers = [answer_row((r["qid"], r["unit"]), r["grade"]) for r in part]
+        path.write_text("".join(json.dumps(x) + "\n" for x in answers), encoding="utf-8")
+
+    main(["--report", "--qrels", str(q), "--out", str(a)])
+    assert json.loads(capsys.readouterr().out)["n"] == 4
+    main(["--report", "--qrels", str(q), "--out", str(a), "--also", str(b)])
+    assert json.loads(capsys.readouterr().out)["n"] == 9
+
+
+def test_merged_labels_take_the_maintainers_grade():
+    rows = [label("q", "a", 2), label("q", "b", 1)]
+    out = merged(rows, [{"qid": "q", "unit": "b", "grade": 0}])
+    b = next(r for r in out if r["unit"] == "b")
+    assert (b["grade"], b["source"], b["grader_grade"]) == (0, "maintainer", 1)
+    assert next(r for r in out if r["unit"] == "a")["source"] == "grader"

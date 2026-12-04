@@ -1,0 +1,260 @@
+"""
+backend/eval/audit.py
+
+The maintainer's blind audit of the grader (eval/preregistration-v2.md, rule G).
+
+Labelled units sampled with a fixed seed and stratified by the grader's grade (about a third
+each, as available), shown in a shuffled order. The screen shows the question (+ history) and
+the passage, never the grader's grade or reason. Quitting and re-running resumes where you
+stopped.
+
+Round 1 (200, eval/qrels/v2_audit.jsonl) failed rule G (kappa 0.587). Pre-registration,
+amendment 1: round 2 audits a fresh 100, never a unit shown in round 1, with answers in
+eval/qrels/v2_audit2.jsonl; G and the final labels use round 2 only.
+
+  cd backend
+  uv run python -m eval.audit            # grade: 0 / 1 / 2, s skip, b back, q quit (+ Enter)
+  uv run python -m eval.audit --report   # agreement only (round 2)
+  uv run python -m eval.audit --report --out eval/qrels/v2_audit.jsonl   # round 1
+  uv run python -m eval.audit --report --also eval/qrels/v2_audit.jsonl  # both rounds (300)
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import random
+import sys
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+
+from eval.grade import QRELS, TEXT_CAP, read_jsonl
+from eval.ir_metrics import SEED, kappa_ci
+
+AUDIT = QRELS.with_name("v2_audit2.jsonl")  # round 2 (amendment 1)
+EARLIER_AUDITS = (QRELS.with_name("v2_audit.jsonl"),)  # round 1: G failed, kept as a record
+N_AUDIT = 100
+GRADES = (0, 1, 2)
+
+
+def sample(
+    rows: list[dict], n: int = N_AUDIT, seed: int = SEED, exclude: set | frozenset = frozenset()
+) -> list[tuple[str, str]]:
+    """(qid, unit) pairs: an equal share of each grader grade where available, the rest
+    filled from the others; the result shuffled so the order says nothing about the grade.
+    Pairs in `exclude` (shown in an earlier round) are never drawn."""
+    groups: dict[int, list[tuple[str, str]]] = {g: [] for g in GRADES}
+    for r in rows:
+        if r.get("source") == "grader" and (r["qid"], r["unit"]) not in exclude:
+            groups[r["grade"]].append((r["qid"], r["unit"]))
+    for g in GRADES:
+        groups[g].sort()
+        random.Random(f"{seed}|audit|{g}").shuffle(groups[g])
+    quota = dict.fromkeys(GRADES, 0)
+    remaining = n
+    while remaining > 0:
+        open_ = [g for g in GRADES if quota[g] < len(groups[g])]
+        if not open_:
+            break
+        share = max(1, remaining // len(open_))
+        for g in open_:
+            take = min(share, len(groups[g]) - quota[g], remaining)
+            quota[g] += take
+            remaining -= take
+    picked = [p for g in GRADES for p in groups[g][: quota[g]]]
+    random.Random(f"{seed}|audit|order").shuffle(picked)
+    return picked
+
+
+def audited(paths) -> set[tuple[str, str]]:
+    """Every (qid, unit) shown in the given answer files, skips included."""
+    return {(r["qid"], r["unit"]) for p in paths for r in read_jsonl(Path(p))}
+
+
+def passage(unit) -> dict:
+    """A passage as the grader saw it: page, path, section, url, text capped at TEXT_CAP."""
+    text = unit.text if len(unit.text) <= TEXT_CAP else unit.text[:TEXT_CAP] + " [truncated]"
+    return {
+        "title": unit.title,
+        "path": " > ".join(unit.breadcrumb) or "-",
+        "section": unit.heading,
+        "url": unit.url,
+        "text": text,
+    }
+
+
+def render(q: dict, unit, position: int, total: int) -> str:
+    p = passage(unit)
+    lines = [f"\n==== {position} / {total} " + "=" * 50]
+    if q.get("history"):
+        lines += ["Conversation so far:", q["history"], ""]
+    lines += [
+        f"QUESTION: {q['question']}",
+        "",
+        f"Page: {p['title']} | Path: {p['path']} | Section: {p['section']}",
+        p["url"],
+        "",
+        p["text"],
+        "",
+        "Grade: 2 = states the answer (or a needed part) | 1 = on topic, answer not in it | "
+        "0 = not useful",
+        "Keys: 0 / 1 / 2, s skip, b back, q quit (then Enter)",
+    ]
+    return "\n".join(lines)
+
+
+def latest(audit_rows: list[dict]) -> dict[tuple[str, str], int]:
+    """(qid, unit) → the maintainer's last answer (a later skip withdraws a grade)."""
+    out: dict[tuple[str, str], int | None] = {}
+    for r in audit_rows:
+        out[(r["qid"], r["unit"])] = None if r.get("skip") else r["grade"]
+    return {k: v for k, v in out.items() if v is not None}
+
+
+def last_actions(audit_rows: list[dict]) -> dict[tuple[str, str], int | str]:
+    """(qid, unit) → the maintainer's last answer, "skip" included (shown on going back)."""
+    return {(r["qid"], r["unit"]): "skip" if r.get("skip") else r["grade"] for r in audit_rows}
+
+
+def answer_row(item: tuple[str, str], grade: int | None) -> dict:
+    """One line of the audit file: a grade 0/1/2, or a skip when grade is None."""
+    qid, unit = item
+    row: dict = {"qid": qid, "unit": unit, "at": datetime.now(UTC).isoformat(timespec="seconds")}
+    if grade is None:
+        row["skip"] = True
+    else:
+        row["grade"] = grade
+    return row
+
+
+def next_open(items: list[tuple[str, str]], answered: set, start: int) -> int:
+    """The first unanswered item from `start` on, else the first before it, else the end."""
+    for i in [*range(start, len(items)), *range(min(start, len(items)))]:
+        if items[i] not in answered:
+            return i
+    return len(items)
+
+
+def run_audit(
+    items: list[tuple[str, str]],
+    show: Callable[[tuple[str, str], int, int], str],
+    read_key: Callable[[], str],
+    out_path: Path,
+) -> None:
+    answered = {(r["qid"], r["unit"]) for r in read_jsonl(out_path)}
+    i = next_open(items, answered, 0)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with out_path.open("a", encoding="utf-8") as f:
+        while i < len(items):
+            print(show(items[i], i + 1, len(items)))
+            key = read_key().strip().lower()
+            if key in ("0", "1", "2"):
+                row = answer_row(items[i], int(key))
+            elif key == "s":
+                row = answer_row(items[i], None)
+            elif key == "b":
+                i = max(0, i - 1)
+                continue
+            elif key == "q":
+                return
+            else:
+                print("  ? use 0, 1, 2, s, b or q")
+                continue
+            f.write(json.dumps(row) + "\n")
+            f.flush()
+            i += 1
+
+
+def agreement(
+    qrels_rows: list[dict], audit_rows: list[dict], n_boot: int = 10_000, seed: int = SEED
+):
+    grader = {(r["qid"], r["unit"]): r["grade"] for r in qrels_rows if r.get("source") == "grader"}
+    maint = latest(audit_rows)
+    keys = sorted(k for k in maint if k in grader)
+    pairs = [(grader[k], maint[k]) for k in keys]
+    if not pairs:
+        return {"n": 0}
+    kappa, lo, hi = kappa_ci(pairs, n=n_boot, seed=seed)
+    confusion = [[0, 0, 0] for _ in GRADES]
+    for x, y in pairs:
+        confusion[x][y] += 1
+    per_grade: dict[str, float | None] = {}
+    for g in GRADES:
+        row = [y for x, y in pairs if x == g]
+        per_grade[str(g)] = sum(y == g for y in row) / len(row) if row else None
+    mix = {g: sum(1 for v in grader.values() if v == g) / len(grader) for g in GRADES}
+    known = [g for g in GRADES if per_grade[str(g)] is not None]
+    weight = sum(mix[g] for g in known)
+    return {
+        "n": len(pairs),
+        "kappa": kappa,
+        "kappa_lo": lo,
+        "kappa_hi": hi,
+        "raw_agreement": sum(x == y for x, y in pairs) / len(pairs),
+        "confusion": confusion,
+        "per_grade": per_grade,
+        "pool_mix": {str(g): mix[g] for g in GRADES},
+        "reweighted_agreement": sum(mix[g] * per_grade[str(g)] for g in known) / weight
+        if weight
+        else None,
+    }
+
+
+def merged(qrels_rows: list[dict], audit_rows: list[dict]) -> list[dict]:
+    """Final labels: the maintainer's grade replaces the grader's on audited units."""
+    maint = latest(audit_rows)
+    out = []
+    for r in qrels_rows:
+        key = (r["qid"], r["unit"])
+        if key in maint:
+            r = {**r, "grader_grade": r["grade"], "grade": maint[key], "source": "maintainer"}
+        out.append(r)
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    from eval.questionset import SET_V2, load_set
+    from eval.sections import DEFAULT_PAYLOADS, load_units
+
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    ap.add_argument("--qrels", type=Path, default=QRELS)
+    ap.add_argument("--out", type=Path, default=AUDIT)
+    ap.add_argument("--n", type=int, default=N_AUDIT)
+    ap.add_argument("--set", type=Path, default=SET_V2)
+    ap.add_argument("--payloads", type=Path, default=DEFAULT_PAYLOADS)
+    ap.add_argument(
+        "--exclude",
+        type=Path,
+        action="append",
+        help="answer file of an earlier round (default: round 1)",
+    )
+    ap.add_argument("--report", action="store_true", help="print agreement and exit")
+    ap.add_argument(
+        "--also",
+        type=Path,
+        action="append",
+        default=[],
+        help="another round's answer file, pooled with --out in the agreement",
+    )
+    args = ap.parse_args(argv)
+    sys.stdout.reconfigure(errors="replace")
+
+    rows = read_jsonl(args.qrels)
+    if not args.report:
+        questions = {q["id"]: q for q in load_set(args.set)["questions"]}
+        units, _ = load_units(args.payloads)
+        items = sample(rows, n=args.n, exclude=audited(args.exclude or EARLIER_AUDITS))
+        run_audit(
+            items,
+            lambda item, i, n: render(questions[item[0]], units[item[1]], i, n),
+            lambda: input("> "),
+            args.out,
+        )
+    answers = [r for p in (args.out, *args.also) for r in read_jsonl(p)]
+    print(json.dumps(agreement(rows, answers), indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
