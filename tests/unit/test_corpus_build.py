@@ -1,0 +1,124 @@
+"""Build stages: inventory -> parse -> chunk under builds/<id>/ (corpus/build.py)."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from corpus import build, paths
+from tests.helpers import WIKI, wiki_html, wiki_url, write_cache
+
+INFOBOX = (
+    '<div class="infobox"><table class="wiki_table">'
+    "<tr><td>Type</td><td>Katana</td></tr></table></div>"
+)
+
+
+def words(text: str) -> int:
+    return len(text.split())
+
+
+@pytest.fixture
+def mini(tmp_path, monkeypatch):
+    cache = tmp_path / "cache"
+    monkeypatch.setattr(paths, "CACHE_DIR", cache)
+    monkeypatch.setattr(paths, "BUILDS_DIR", tmp_path / "builds")
+    discovered = tmp_path / "discovered_urls.jsonl"
+    discovered.write_text(json.dumps({"url": f"{WIKI}/moonveil", "category": "item"}) + "\n")
+    monkeypatch.setattr(paths, "DISCOVERED_FILE", discovered)
+    crumbs = ["Equipment & Magic", "Weapons", "Katanas"]
+    write_cache(
+        cache,
+        wiki_url("Moonveil"),
+        wiki_html(
+            "Moonveil",
+            "<p>A katana found in Caelid near Malenia.</p><h3>Where to Find Moonveil</h3>"
+            "<p>Dropped by a Magma Wyrm.</p><h3>Notes</h3><ul><li>Strong.</li><li>Fast.</li></ul>",
+            breadcrumb=crumbs,
+            infobox=INFOBOX,
+        ),
+        mtime=1,
+    )
+    write_cache(
+        cache,
+        f"{WIKI}/moonveil",
+        wiki_html("Moonveil", "<p>Old copy.</p>", url=wiki_url("Moonveil")),
+        mtime=0,
+    )
+    write_cache(
+        cache,
+        wiki_url("Malenia"),
+        wiki_html(
+            "Malenia",
+            "<p>A boss who fights with Moonveil users.</p><h3>Drops</h3><p>A rune.</p>",
+            breadcrumb=["World Information", "Bosses"],
+        ),
+    )
+    write_cache(
+        cache,
+        wiki_url("Katanas"),
+        wiki_html(
+            "Katanas",
+            "<table><tr><th>Name</th></tr>"
+            "<tr><td><a href='/Moonveil'>Moonveil</a></td></tr></table>",
+            breadcrumb=["Equipment & Magic", "Weapons"],
+        ),
+    )
+    return tmp_path
+
+
+def run_all(build_id: str) -> None:
+    build.run_inventory(build_id)
+    build.run_parse(build_id, workers=1)
+    build.run_chunk(build_id, count_tokens=words)
+
+
+def test_stages_write_their_files(mini):
+    run_all("m4_a")
+    out = paths.build_dir("m4_a")
+    inventory = [json.loads(x) for x in (out / "inventory.jsonl").read_text().splitlines()]
+    assert [e["url"] for e in inventory] == [
+        wiki_url("Katanas"),
+        wiki_url("Malenia"),
+        wiki_url("Moonveil"),
+    ]
+    chunks = [
+        json.loads(x) for x in (out / "chunks.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    moonveil = [c for c in chunks if c["url"] == wiki_url("Moonveil")]
+    assert [c["section_heading"] for c in moonveil] == [
+        "Overview",
+        "Where to Find Moonveil",
+        "Notes",
+    ]
+    assert moonveil[0]["raw_text"] == "A katana found in Caelid near Malenia.\nType: Katana"
+    assert moonveil[0]["entities"] == ["Moonveil", "Malenia"]
+    assert moonveil[0]["facets"] == {"dlc": False, "subject": "Moonveil", "weapon_type": "Katanas"}
+
+
+def test_build_is_byte_identical_across_runs(mini):
+    run_all("m4_a")
+    run_all("m4_b")
+    for name in ("inventory.jsonl", "pages.jsonl", "chunks.jsonl", "boilerplate.json"):
+        assert (paths.build_dir("m4_a") / name).read_bytes() == (
+            paths.build_dir("m4_b") / name
+        ).read_bytes()
+
+
+def test_parallel_parse_matches_serial(mini):
+    for build_id, workers in (("m4_a", 1), ("m4_b", 2)):
+        build.run_inventory(build_id)
+        build.run_parse(build_id, workers=workers)
+    serial, parallel = paths.build_dir("m4_a"), paths.build_dir("m4_b")
+    assert (serial / "pages.jsonl").read_bytes() == (parallel / "pages.jsonl").read_bytes()
+
+
+def test_chunk_ids_ignore_page_order(mini):
+    run_all("m4_a")
+    first, second = paths.build_dir("m4_a"), paths.build_dir("m4_b")
+    second.mkdir(parents=True)
+    lines = (first / "pages.jsonl").read_text(encoding="utf-8").splitlines()
+    (second / "pages.jsonl").write_text("\n".join(reversed(lines)) + "\n", encoding="utf-8")
+    build.run_chunk("m4_b", count_tokens=words)
+    assert (first / "chunks.jsonl").read_bytes() == (second / "chunks.jsonl").read_bytes()

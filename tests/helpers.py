@@ -337,3 +337,53 @@ def make_gate(
         chat_limiter=SlidingWindowLimiter(list(chat_rules), clock=clock),
         create_limiter=SlidingWindowLimiter(list(create_rules), clock=clock),
     )
+
+
+# ── Wiki pages (data_pipeline/corpus) ─────────────────────────────────────────
+# Hand-written HTML in the old Fextralife layout. It copies the markup patterns
+# only; no wiki text is ever committed (cached pages stay local).
+
+WIKI = "https://eldenring.wiki.fextralife.com"
+
+
+def wiki_url(title: str) -> str:
+    return f"{WIKI}/{title.replace(' ', '+')}"
+
+
+def wiki_html(
+    title: str,
+    body: str = "",
+    *,
+    url: str | None = None,
+    breadcrumb: tuple[str, ...] | list[str] = (),
+    infobox: str = "",
+    canonical: bool = True,
+    head: str = "",
+) -> str:
+    """A cached page: canonical link, page title, breadcrumbs, the content block."""
+    link = f'<link rel="canonical" href="{url or wiki_url(title)}" />' if canonical else ""
+    crumbs = "".join(f'<a href="{wiki_url(c)}">{c}</a>' for c in breadcrumb)
+    return (
+        f"<html><head><title>{title} | Elden Ring Wiki</title>{link}{head}</head><body>"
+        f'<div id="breadcrumbs-container"><a href="{WIKI}/Elden+Ring+Wiki">Elden Ring Wiki</a>'
+        f'{crumbs}<div id="breadcrumbs-bcontainer" style="display:none;">'
+        f'<a href="#" id="btnCreateBreadcrumb">+</a></div></div>'
+        f'<h1 id="page-title">{title} | Elden Ring Wiki</h1>'
+        f'<div id="wiki-content-block">{infobox}{body}</div>'
+        "</body></html>"
+    )
+
+
+def write_cache(cache_dir, url: str, html: str, mtime: float | None = None):
+    """Write `html` where the old scraper cached `url` (md5 of the URL); optional mtime."""
+    import hashlib
+    import os
+    from pathlib import Path
+
+    cache_dir = Path(cache_dir)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    path = cache_dir / f"{hashlib.md5(url.encode()).hexdigest()}.html"
+    path.write_text(html, encoding="utf-8")
+    if mtime is not None:
+        os.utime(path, (mtime, mtime))
+    return path

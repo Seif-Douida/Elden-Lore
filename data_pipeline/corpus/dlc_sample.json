@@ -1,0 +1,722 @@
+[
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Castle+Ensis",
+  "dlc": true,
+  "evidence": "minor legacy dungeon that exists only in the expansion"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Oracle+Envoy+Ashes",
+  "dlc": false,
+  "evidence": "spirit ash found in Miquella's Haligtree"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Grace+Mimic",
+  "dlc": false,
+  "evidence": "base-game multiplayer consumable"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Messmer+Soldier's+Axe",
+  "dlc": true,
+  "evidence": "axe introduced by the expansion"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Glass+Shard",
+  "dlc": true,
+  "evidence": "every listed location is in the Land of Shadow (Belurat, Ruined Forge)"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Aspects+of+the+Crucible:+Bloom",
+  "dlc": true,
+  "evidence": "incantation introduced by the expansion"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Thops's+Barrier+(Spell)",
+  "dlc": false,
+  "evidence": "base-game sorcery"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Prayerful+Strike",
+  "dlc": false,
+  "evidence": "base-game skill from an Ash of War"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Greatsword+of+Radahn+(Lord)",
+  "dlc": true,
+  "evidence": "colossal sword introduced by the expansion"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Crab+Eggs",
+  "dlc": false,
+  "evidence": "crafting material found in Limgrave"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Blue+Silver+Mail+Armor",
+  "dlc": false,
+  "evidence": "base-game chest armor of the Albinauric archers"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Ash+of+War:+Royal+Knight's+Resolve",
+  "dlc": false,
+  "evidence": "base-game Ash of War"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Ghostflame+Dragon",
+  "dlc": true,
+  "evidence": "field boss of the Land of Shadow"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Malenia's+Armor",
+  "dlc": false,
+  "evidence": "base-game armor of Malenia's set"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Miquella's+Haligtree",
+  "dlc": false,
+  "evidence": "base-game legacy dungeon north of the Consecrated Snowfield"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Divine+Bird+Warrior",
+  "dlc": true,
+  "evidence": "enemy added with the expansion"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Mists+of+Eternal+Sleep",
+  "dlc": true,
+  "evidence": "skill added with the expansion"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Loretta's+Greatbow",
+  "dlc": false,
+  "evidence": "base-game sorcery from Caria Manor"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Upgrade+Materials",
+  "dlc": false,
+  "evidence": "category overview of the whole game's upgrade materials, not an expansion page"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Domain+of+Dragons+Painting",
+  "dlc": true,
+  "evidence": "info item found in Shadow Keep"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Dappled+Cured+Meat",
+  "dlc": false,
+  "evidence": "consumable found in Siofra River and the Haligtree"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Repeating+Crossbow",
+  "dlc": true,
+  "evidence": "crossbow found in the expansion"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Darkness",
+  "dlc": false,
+  "evidence": "base-game incantation sold by Corhyn or Miriel"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/About+Cooperative+Multiplayer",
+  "dlc": false,
+  "evidence": "base-game tutorial note"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Map:+Gravesite+Plain",
+  "dlc": true,
+  "evidence": "map fragment of an expansion region"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Weathered+Dagger",
+  "dlc": false,
+  "evidence": "key item given by Fia"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Ash+of+War:+Igon's+Drake+Hunt",
+  "dlc": true,
+  "evidence": "Ash of War added with the expansion"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Golden+Rune+(5)",
+  "dlc": false,
+  "evidence": "base-game rune consumable"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Gatefront+Ruins",
+  "dlc": false,
+  "evidence": "Limgrave location on the way to Stormveil"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Briars+of+Sin",
+  "dlc": false,
+  "evidence": "base-game sorcery dropped in Liurnia"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Golden+Rune+(7)",
+  "dlc": false,
+  "evidence": "base-game rune consumable"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Note:+Unseen+Assassins",
+  "dlc": false,
+  "evidence": "note sold by a nomadic merchant on the Altus Plateau"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Agheel's+Flame",
+  "dlc": false,
+  "evidence": "base-game dragon incantation from the Cathedral of Dragon Communion"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Spider+Scorpion+Ashes",
+  "dlc": true,
+  "evidence": "spirit ash added with the expansion"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Estoc",
+  "dlc": false,
+  "evidence": "base-game thrusting sword"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Guardian's+Swordspear",
+  "dlc": false,
+  "evidence": "base-game halberd"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Cursed-Blood+Pot",
+  "dlc": false,
+  "evidence": "base-game crafted throwing pot"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Prince+of+Death's+Cyst",
+  "dlc": false,
+  "evidence": "base-game talisman"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Glintblade+Trio",
+  "dlc": true,
+  "evidence": "sorcery added with the expansion, found in Castle Ensis"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Spellblade's+Trousers",
+  "dlc": false,
+  "evidence": "base-game leg armor of the Spellblade set"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Battlemage+Hugues+Ashes",
+  "dlc": false,
+  "evidence": "base-game spirit ash"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Night's+Cavalry+Helm",
+  "dlc": false,
+  "evidence": "base-game helm of the Night's Cavalry set"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Sanguine+Amaryllis",
+  "dlc": true,
+  "evidence": "crafting material found around Prospect Town in the expansion"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Map+(Liurnia,+East)",
+  "dlc": false,
+  "evidence": "map fragment of a base-game region"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/About+Wielding+Armaments",
+  "dlc": false,
+  "evidence": "base-game tutorial note"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Bloodfiend+Hexer's+Ashes",
+  "dlc": true,
+  "evidence": "spirit ash added with the expansion"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Map:+Scadu+Altus",
+  "dlc": true,
+  "evidence": "map fragment of an expansion region"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Verdigris+Helm",
+  "dlc": true,
+  "evidence": "helm added with the expansion"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Divine+Bird+Warrior+Gauntlets",
+  "dlc": true,
+  "evidence": "gauntlets added with the expansion"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Dragon-Hunter's+Great+Katana",
+  "dlc": true,
+  "evidence": "great katana added with the expansion"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Rauh+Base",
+  "dlc": true,
+  "evidence": "region below the Ancient Ruins of Rauh in the Land of Shadow"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Ancient+Dragon+Knight's+Cookbook+(2)",
+  "dlc": true,
+  "evidence": "cookbook added with the expansion"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Ash+of+War:+Aspects+of+the+Crucible:+Wings",
+  "dlc": true,
+  "evidence": "Ash of War added with the expansion"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Bloodfiend's+Arm",
+  "dlc": true,
+  "evidence": "colossal weapon added with the expansion"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Sharp+Gravel+Stone",
+  "dlc": true,
+  "evidence": "crafting material from the Jagged Peak"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Battlefield+Priest's+Cookbook+(4)",
+  "dlc": true,
+  "evidence": "cookbook added with the expansion"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Ansbach's+Longbow",
+  "dlc": true,
+  "evidence": "bow added with the expansion, wielded by Ansbach"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Ancient+Ruins+of+Rauh",
+  "dlc": true,
+  "evidence": "expansion region north of the Gravesite Plain"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Empyrean-Blood+Burgeon",
+  "dlc": true,
+  "evidence": "crafting material found by Miquella's Crosses"
+ },
+ {
+  "seed": 20261204,
+  "url": "https://eldenring.wiki.fextralife.com/Dryleaf+Cuissardes",
+  "dlc": true,
+  "evidence": "leg armor of Dryleaf Dane, added with the expansion"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Cerulean-Sapping+Cracked+Tear",
+  "dlc": true,
+  "evidence": "crystal tear introduced by the expansion"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Wave+of+Destruction",
+  "dlc": false,
+  "evidence": "unique skill of the base-game Ruins Greatsword"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Fire+Scorpion+Charm",
+  "dlc": false,
+  "evidence": "base-game talisman"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Winged+Scythe",
+  "dlc": false,
+  "evidence": "base-game reaper"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Carian+Glintstone+Staff",
+  "dlc": false,
+  "evidence": "base-game glintstone staff"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Gravel+Stone+Seal",
+  "dlc": false,
+  "evidence": "base-game sacred seal"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Watchdog's+Staff",
+  "dlc": false,
+  "evidence": "base-game colossal weapon"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Budding+Cave+Moss",
+  "dlc": false,
+  "evidence": "base-game crafting material"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Noble's+Trousers",
+  "dlc": false,
+  "evidence": "base-game leg armor of the Noble's set"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Nox+Monk+Set",
+  "dlc": false,
+  "evidence": "base-game armor set of the Nox monks"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Ansbach's+Manchettes",
+  "dlc": true,
+  "evidence": "gauntlets of Ansbach's set, added with the expansion"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Minor+Erdtree+(Weeping+Peninsula)",
+  "dlc": false,
+  "evidence": "location in the Weeping Peninsula"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Bols+Carian+Knight",
+  "dlc": false,
+  "evidence": "field boss in Cuckoo's Evergaol, Liurnia"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Giant+Rat+Ashes",
+  "dlc": false,
+  "evidence": "spirit ash found at a windmill pasture in the Lands Between"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Fire+Monk+Incantations",
+  "dlc": false,
+  "evidence": "category page of a base-game incantation school"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Whirl+O+Flame!",
+  "dlc": false,
+  "evidence": "base-game incantation dropped by a teardrop scarab"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Golden+Lion+Shield",
+  "dlc": true,
+  "evidence": "medium shield added with the expansion"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Weapons+Comparison+Table+Occult+Upgrades",
+  "dlc": false,
+  "evidence": "comparison table of all weapons, not an expansion page"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Staff+of+the+Great+Beyond",
+  "dlc": true,
+  "evidence": "glintstone staff added with the expansion"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Mending+Rune+of+Perfect+Order",
+  "dlc": false,
+  "evidence": "base-game great rune that changes the ending"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Misbegotten+Warrior",
+  "dlc": false,
+  "evidence": "base-game enemy of the Lands Between"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Ash+of+War:+Wall+of+Sparks",
+  "dlc": true,
+  "evidence": "Ash of War added with the expansion"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Earthbore+Cave",
+  "dlc": false,
+  "evidence": "cave in the Weeping Peninsula"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Heater+Shield",
+  "dlc": false,
+  "evidence": "base-game medium shield"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Lionel's+Armor",
+  "dlc": false,
+  "evidence": "base-game chest armor of Lionel's set"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Viridian+Hidden+Tear",
+  "dlc": true,
+  "evidence": "crystal tear introduced by the expansion"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Ancient+Meteoric+Ore+Greatsword",
+  "dlc": true,
+  "evidence": "colossal sword added with the expansion"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Night+Maiden+Armor",
+  "dlc": false,
+  "evidence": "base-game armor of the Eternal City's Night Maidens"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Haligtree+Gauntlets",
+  "dlc": false,
+  "evidence": "base-game gauntlets of the Haligtree set"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Haligbone+Bolt",
+  "dlc": false,
+  "evidence": "base-game craftable bolt"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Ronin's+Armor",
+  "dlc": false,
+  "evidence": "base-game armor worn by Yura"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Ash+of+War:+War+Cry",
+  "dlc": false,
+  "evidence": "base-game Ash of War"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Sewing+Needle",
+  "dlc": false,
+  "evidence": "Boc's key item, base game"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Primeval+Sorceries",
+  "dlc": false,
+  "evidence": "category page of a base-game sorcery school"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Preserving+Boluses",
+  "dlc": false,
+  "evidence": "base-game consumable"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Shadow+Sunflower+Blossom",
+  "dlc": true,
+  "evidence": "colossal weapon added with the expansion"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Nokron,+Eternal+City",
+  "dlc": false,
+  "evidence": "underground base-game region above the Siofra River"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Ash-of-War+Scarab",
+  "dlc": false,
+  "evidence": "base-game helm"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Main-gauche",
+  "dlc": true,
+  "evidence": "dagger found in the expansion"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Messmerfire+Grease",
+  "dlc": true,
+  "evidence": "consumable added with the expansion"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Dragonform+Flame",
+  "dlc": true,
+  "evidence": "skill added with the expansion"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Madding+Spear-Hand+Strike",
+  "dlc": true,
+  "evidence": "skill added with the expansion"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Thiollier's+Garb",
+  "dlc": true,
+  "evidence": "chest armor of Thiollier's set, added with the expansion"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Southern+Nameless+Mausoleum",
+  "dlc": true,
+  "evidence": "location in the Southern Shore of the Land of Shadow"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Pest-Thread+Spears",
+  "dlc": true,
+  "evidence": "incantation added with the expansion"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Storeroom+Key",
+  "dlc": true,
+  "evidence": "key item added with the expansion"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Divine+Beast+Helm",
+  "dlc": true,
+  "evidence": "helm added with the expansion"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Clarifying+Horn+Charm+2",
+  "dlc": true,
+  "evidence": "talisman added with the expansion"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Falx",
+  "dlc": true,
+  "evidence": "curved sword found in the expansion"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Golden+Hippopotamus",
+  "dlc": true,
+  "evidence": "boss in Shadow Keep"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Talisman+of+All+Crucibles",
+  "dlc": true,
+  "evidence": "talisman added with the expansion"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/St.+Trina+Disciple's+Cookbook+(2)",
+  "dlc": true,
+  "evidence": "cookbook added with the expansion"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Taylew's+Ruined+Forge",
+  "dlc": true,
+  "evidence": "location northwest of Shadow Keep"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Fan+Shot",
+  "dlc": true,
+  "evidence": "skill of Ansbach's Longbow, added with the expansion"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Messmer+Soldier+Armor+(Altered)",
+  "dlc": true,
+  "evidence": "chest armor added with the expansion"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Bonny+Village",
+  "dlc": true,
+  "evidence": "location in Scadu Altus"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/High+Priest+Set",
+  "dlc": true,
+  "evidence": "armor set added with the expansion"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Golden+Crux",
+  "dlc": true,
+  "evidence": "skill added with the expansion"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Star-Lined+Sword",
+  "dlc": true,
+  "evidence": "katana found in the expansion"
+ },
+ {
+  "seed": 20261205,
+  "url": "https://eldenring.wiki.fextralife.com/Fire+Knight+Gauntlets",
+  "dlc": true,
+  "evidence": "gauntlets of the Fire Knights, added with the expansion"
+ }
+]
