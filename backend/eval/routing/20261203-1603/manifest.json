@@ -1,0 +1,51 @@
+{
+ "created": "2026-12-03T16:03:45+00:00",
+ "question_set": {
+  "name": "v2",
+  "path": "backend/eval/sets/v2.json",
+  "sha256": "c85eab8d1c1eff709849a7226ee06bafdb0b6fb9a717b8f181eb206693d97fa4",
+  "n": 144
+ },
+ "pace_s": 5.0,
+ "router": {
+  "tier_order": [
+   "gemini-3.5-flash-lite"
+  ],
+  "deadline_s": 20.0,
+  "retries": 3,
+  "retry_wait_s": 65.0
+ },
+ "note": "Re-run of routing/20261203-1519, which is void: 88 of 144 calls failed while Gemini was degraded (timeouts at the 2.5 s deadline, 503s). Maintainer's ruling 2026-12-03: production router code, prompts, entity resolver and Call 2, but gemini-3.5-flash-lite only, 20 s deadline, a failed call retried after 65 s.",
+ "system": {
+  "git": {
+   "sha": "1e2bdb3d1f3bd6f6616ba63918f1b55cd6903aab",
+   "branch": "feat/m5a-retrieval-eval",
+   "system_dirty": false,
+   "dirty_paths": []
+  },
+  "corpus": {
+   "error": "AttributeError",
+   "published_snapshot_sha256": "818cba92328f9e5af430e54447e2c385e4383637a8eb839a7c990c81d9122f45"
+  },
+  "embedder": {
+   "model": "BAAI/bge-base-en-v1.5",
+   "revision": "a5beb1e3e68b9ab74eb54cfd186867f64f240e1a"
+  },
+  "llm": {
+   "tiers": [
+    "gen:gemini-3.5-flash-lite",
+    "gen:gemini-3.1-flash-lite",
+    "gen:gemini-2.5-flash-lite",
+    "gen:gemini-2.5-flash",
+    "gen:gemma-4-26b-a4b-it",
+    "gen:gemma-4-31b-it",
+    "router:gemini-3.5-flash-lite",
+    "call2:gemini-decision-1"
+   ]
+  },
+  "machine": {
+   "platform": "Windows-10-10.0.19045-SP0",
+   "python": "3.12.12"
+  }
+ }
+}
