@@ -6,8 +6,12 @@ from collections import Counter
 import pytest
 
 from eval.audit import (
+    AUDIT,
+    EARLIER_AUDITS,
+    N_AUDIT,
     agreement,
     answer_row,
+    audited,
     last_actions,
     latest,
     merged,
@@ -47,6 +51,32 @@ def test_a_short_grade_is_taken_whole_and_the_rest_fill_up():
     assert Counter(grades[p] for p in picked) == {0: 25, 1: 25, 2: 10}
     assert len(set(picked)) == 60
     assert picked == sample(rows, n=60, seed=1)
+
+
+def test_a_second_round_never_draws_a_unit_already_audited():
+    rows = qrels(100, 30, 10)
+    grades = {(r["qid"], r["unit"]): r["grade"] for r in rows}
+    first = sample(rows, n=15, seed=1)
+    second = sample(rows, n=15, seed=1, exclude=set(first))
+    assert not set(first) & set(second)
+    assert Counter(grades[p] for p in second) == {0: 5, 1: 5, 2: 5}
+    assert second == sample(rows, n=15, seed=1, exclude=set(first))
+
+
+def test_audited_reads_every_pair_shown_in_earlier_rounds_skips_included(tmp_path):
+    a, b = tmp_path / "r1.jsonl", tmp_path / "r2.jsonl"
+    a.write_text(
+        json.dumps(answer_row(("q1", "u1"), 2)) + "\n" + json.dumps(answer_row(("q1", "u2"), None)),
+        encoding="utf-8",
+    )
+    b.write_text(json.dumps(answer_row(("q2", "u3"), 0)) + "\n", encoding="utf-8")
+    assert audited([a, b, tmp_path / "missing.jsonl"]) == {("q1", "u1"), ("q1", "u2"), ("q2", "u3")}
+
+
+def test_round_two_has_its_own_file_and_skips_round_one():
+    # pre-registration, amendment 1: round 1 (200, G failed) stays untouched as a record
+    assert AUDIT.name == "v2_audit2.jsonl" and N_AUDIT == 100
+    assert EARLIER_AUDITS == (AUDIT.with_name("v2_audit.jsonl"),)
 
 
 UNITS = build_units(

@@ -3,14 +3,19 @@ backend/eval/audit.py
 
 The maintainer's blind audit of the grader (eval/preregistration-v2.md, rule G).
 
-About 200 labelled units, sampled with a fixed seed and stratified by the grader's grade
-(about a third each, as available), shown in a shuffled order. The screen shows the
-question (+ history) and the passage, never the grader's grade or reason. Answers append to
-eval/qrels/v2_audit.jsonl; quitting and re-running resumes where you stopped.
+Labelled units sampled with a fixed seed and stratified by the grader's grade (about a third
+each, as available), shown in a shuffled order. The screen shows the question (+ history) and
+the passage, never the grader's grade or reason. Quitting and re-running resumes where you
+stopped.
+
+Round 1 (200, eval/qrels/v2_audit.jsonl) failed rule G (kappa 0.587). Pre-registration,
+amendment 1: round 2 audits a fresh 100, never a unit shown in round 1, with answers in
+eval/qrels/v2_audit2.jsonl; G and the final labels use round 2 only.
 
   cd backend
   uv run python -m eval.audit            # grade: 0 / 1 / 2, s skip, b back, q quit (+ Enter)
-  uv run python -m eval.audit --report   # agreement only
+  uv run python -m eval.audit --report   # agreement only (round 2)
+  uv run python -m eval.audit --report --out eval/qrels/v2_audit.jsonl   # round 1
 """
 
 from __future__ import annotations
@@ -26,17 +31,21 @@ from pathlib import Path
 from eval.grade import QRELS, TEXT_CAP, read_jsonl
 from eval.ir_metrics import SEED, kappa_ci
 
-AUDIT = QRELS.with_name("v2_audit.jsonl")
-N_AUDIT = 200
+AUDIT = QRELS.with_name("v2_audit2.jsonl")  # round 2 (amendment 1)
+EARLIER_AUDITS = (QRELS.with_name("v2_audit.jsonl"),)  # round 1: G failed, kept as a record
+N_AUDIT = 100
 GRADES = (0, 1, 2)
 
 
-def sample(rows: list[dict], n: int = N_AUDIT, seed: int = SEED) -> list[tuple[str, str]]:
+def sample(
+    rows: list[dict], n: int = N_AUDIT, seed: int = SEED, exclude: set | frozenset = frozenset()
+) -> list[tuple[str, str]]:
     """(qid, unit) pairs: an equal share of each grader grade where available, the rest
-    filled from the others; the result shuffled so the order says nothing about the grade."""
+    filled from the others; the result shuffled so the order says nothing about the grade.
+    Pairs in `exclude` (shown in an earlier round) are never drawn."""
     groups: dict[int, list[tuple[str, str]]] = {g: [] for g in GRADES}
     for r in rows:
-        if r.get("source") == "grader":
+        if r.get("source") == "grader" and (r["qid"], r["unit"]) not in exclude:
             groups[r["grade"]].append((r["qid"], r["unit"]))
     for g in GRADES:
         groups[g].sort()
@@ -55,6 +64,11 @@ def sample(rows: list[dict], n: int = N_AUDIT, seed: int = SEED) -> list[tuple[s
     picked = [p for g in GRADES for p in groups[g][: quota[g]]]
     random.Random(f"{seed}|audit|order").shuffle(picked)
     return picked
+
+
+def audited(paths) -> set[tuple[str, str]]:
+    """Every (qid, unit) shown in the given answer files, skips included."""
+    return {(r["qid"], r["unit"]) for p in paths for r in read_jsonl(Path(p))}
 
 
 def passage(unit) -> dict:
@@ -208,6 +222,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--n", type=int, default=N_AUDIT)
     ap.add_argument("--set", type=Path, default=SET_V2)
     ap.add_argument("--payloads", type=Path, default=DEFAULT_PAYLOADS)
+    ap.add_argument(
+        "--exclude",
+        type=Path,
+        action="append",
+        help="answer file of an earlier round (default: round 1)",
+    )
     ap.add_argument("--report", action="store_true", help="print agreement and exit")
     args = ap.parse_args(argv)
     sys.stdout.reconfigure(errors="replace")
@@ -216,7 +236,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.report:
         questions = {q["id"]: q for q in load_set(args.set)["questions"]}
         units, _ = load_units(args.payloads)
-        items = sample(rows, n=args.n)
+        items = sample(rows, n=args.n, exclude=audited(args.exclude or EARLIER_AUDITS))
         run_audit(
             items,
             lambda item, i, n: render(questions[item[0]], units[item[1]], i, n),

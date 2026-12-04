@@ -2,8 +2,9 @@
 backend/eval/audit_app.py
 
 The maintainer's blind audit of the grader (eval/audit.py, rule G) in the browser: the same
-sample, the same rubric and the same answer file (eval/qrels/v2_audit.jsonl), so the
-terminal tool and this app can be mixed. It never shows the grader's grade or reason.
+sample and the same answer file as the terminal tool (round 2: eval/qrels/v2_audit2.jsonl,
+never a unit shown in round 1), so the two can be mixed. It shows the grader's instructions
+word for word and never the grader's grade or reason.
 
   cd backend
   uv run --with streamlit==1.68.0 streamlit run eval/audit_app.py
@@ -29,14 +30,16 @@ import streamlit as st  # noqa: E402
 
 from eval.audit import (  # noqa: E402
     AUDIT,
+    EARLIER_AUDITS,
     N_AUDIT,
     answer_row,
+    audited,
     last_actions,
     next_open,
     passage,
     sample,
 )
-from eval.grade import QRELS, RUBRIC_V1, read_jsonl  # noqa: E402
+from eval.grade import INSTRUCTIONS, QRELS, read_jsonl  # noqa: E402
 from eval.questionset import SET_V2, load_set  # noqa: E402
 from eval.sections import DEFAULT_PAYLOADS, load_units  # noqa: E402
 
@@ -55,6 +58,7 @@ def _args() -> argparse.Namespace:
     ap.add_argument("--n", type=int, default=N_AUDIT)
     ap.add_argument("--set", type=Path, default=SET_V2)
     ap.add_argument("--payloads", type=Path, default=DEFAULT_PAYLOADS)
+    ap.add_argument("--exclude", type=Path, action="append")
     return ap.parse_known_args(sys.argv[1:])[0]
 
 
@@ -98,7 +102,9 @@ def main() -> None:
     st.set_page_config(page_title="Grader audit", layout="centered")
 
     if "audit_items" not in st.session_state:  # drawn once per session, like the terminal tool
-        st.session_state["audit_items"] = sample(read_jsonl(args.qrels), n=args.n)
+        st.session_state["audit_items"] = sample(
+            read_jsonl(args.qrels), n=args.n, exclude=audited(args.exclude or EARLIER_AUDITS)
+        )
     items: list = st.session_state["audit_items"]
     actions = last_actions(read_jsonl(args.out))
     if "i" not in st.session_state:
@@ -149,7 +155,7 @@ def main() -> None:
         st.info(f"Your earlier answer: {'skipped' if previous == 'skip' else previous}")
     st.html(
         '<div style="opacity:.8;font-size:.9em;white-space:pre-wrap">'
-        f"{html.escape(RUBRIC_V1)}</div>"
+        f"{html.escape(INSTRUCTIONS)}</div>"
     )
     cols = st.columns(len(GRADE_BUTTONS))
     for col, (grade, label) in zip(cols, GRADE_BUTTONS, strict=True):

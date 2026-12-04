@@ -46,7 +46,7 @@ RUBRIC_V1 = (
     "0: not useful for this question."
 )
 
-_INSTRUCTIONS = (
+INSTRUCTIONS = (  # shown verbatim by the audit app too
     "You grade search results for an Elden Ring assistant. For each passage, grade how "
     "useful it is for answering the user's question, using this rubric:\n\n"
     f"{RUBRIC_V1}\n\n"
@@ -89,7 +89,7 @@ def batches(pools: dict[str, list[str]], size: int = BATCH_SIZE, seed: int = SEE
 
 
 def build_prompt(q: dict, units: list) -> str:
-    parts = [_INSTRUCTIONS, ""]
+    parts = [INSTRUCTIONS, ""]
     if q.get("history"):
         parts += ["Conversation so far:", q["history"], ""]
     parts += [f"Question: {q['question']}", "", "Passages:"]

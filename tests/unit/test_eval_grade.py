@@ -84,6 +84,13 @@ def test_the_prompt_shows_question_history_and_passages_but_no_ids_or_arms():
         assert arm not in prompt.lower()
 
 
+def test_the_prompt_opens_with_the_instructions_the_audit_app_shows():
+    from eval.grade import INSTRUCTIONS
+
+    assert RUBRIC_V1 in INSTRUCTIONS
+    assert build_prompt(Q, [UNITS[U1]]).startswith(INSTRUCTIONS)
+
+
 def test_long_sections_are_capped_and_marked():
     prompt = build_prompt(Q, [UNITS[U2]])
     assert "x" * TEXT_CAP in prompt and "x" * (TEXT_CAP + 1) not in prompt

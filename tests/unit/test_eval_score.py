@@ -41,6 +41,39 @@ def test_a_clean_preregistration_gives_its_commit():
     assert preregistration_commit(git=fake_git(sha="f00d")) == "f00d"
 
 
+def test_every_preregistration_file_must_be_committed():
+    from eval.score import preregistration_commits
+
+    def git(*args):
+        if args[0] == "ls-files":
+            return "" if args[-1].endswith("v3.md") else args[-1]
+        return ""
+
+    with pytest.raises(PreregistrationError, match="preregistration-v3.md is not committed"):
+        preregistration_commits(git=git)
+
+
+def test_preregistration_commits_name_each_file():
+    from eval.score import PREREG_FILES, preregistration_commits
+
+    assert [f.rsplit("/", 1)[-1] for f in PREREG_FILES] == [
+        "preregistration-v2.md",
+        "preregistration-v3.md",
+    ]
+
+    def git(*args):
+        if args[0] == "ls-files":
+            return args[-1]
+        if args[0] == "status":
+            return ""
+        return "sha-" + args[-1].rsplit("-", 1)[-1]
+
+    assert preregistration_commits(git=git) == {
+        "preregistration-v2.md": "sha-v2.md",
+        "preregistration-v3.md": "sha-v3.md",
+    }
+
+
 def test_score_question_computes_every_metric_at_5_and_8():
     grades = {"a": 2, "b": 1}
     m = score_question({"boost_actual": ["a", "b", "x"], "vector": []}, grades)
@@ -128,6 +161,29 @@ def test_summarise_lists_questions_without_an_answer_in_the_pool():
     s = summarise(rows, n_boot=200)
     assert s["excluded"]["no_grade_2"] == ["d2"]
     assert s["slices"]["dev|passage"]["boost_actual"]["recall@8"]["n"] == 1
+
+
+def test_g_is_judged_on_the_kappa_point_estimate():
+    from eval.score import with_g
+
+    assert with_g({"n": 100, "kappa": 0.60})["G"] == "pass"
+    assert with_g({"n": 100, "kappa": 0.599})["G"] == "fail"
+    assert "G" not in with_g({"n": 0})
+
+
+def test_the_report_shows_an_earlier_audit_round_that_failed():
+    rows = [row(f"d{i}", "dev", "passage", lists(0.1 * i, 0.5, 0.6, 0.4)) for i in range(1, 4)]
+    s = summarise(rows, n_boot=200)
+    s["grader"] = {"n": 100, "kappa": 0.71, "kappa_lo": 0.6, "kappa_hi": 0.8, "G": "pass"}
+    s["grader_earlier"] = [
+        {"file": "v2_audit.jsonl", "n": 200, "kappa": 0.587, "kappa_lo": 0.486, "kappa_hi": 0.68}
+        | {"G": "fail"}
+    ]
+    s["prereg_commits"] = {"preregistration-v2.md": "a" * 40, "preregistration-v3.md": "b" * 40}
+    text = render_report(s)
+    assert "Earlier round `v2_audit.jsonl`: kappa 0.59 [0.49, 0.68] on 200" in text
+    assert "**fail**" in text and "0.71" in text
+    assert "preregistration-v2.md `aaaaaaa`, preregistration-v3.md `bbbbbbb`" in text
 
 
 def test_the_report_states_every_verdict():

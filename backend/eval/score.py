@@ -32,6 +32,7 @@ from eval.ir_metrics import (
 
 EVAL_DIR = Path(__file__).resolve().parent
 PREREG_REL = "backend/eval/preregistration-v2.md"
+PREREG_FILES = (PREREG_REL, "backend/eval/preregistration-v3.md")  # v3: changes after G failed
 LEDGER = EVAL_DIR / "retrieval_ledger.jsonl"
 KS = (5, 8)
 METRICS = {
@@ -62,12 +63,24 @@ def _git(*args: str) -> str:
     return git(*args)
 
 
-def preregistration_commit(git=_git) -> str:
-    if not git("ls-files", "--", PREREG_REL).strip():
-        raise PreregistrationError(f"{PREREG_REL} is not committed: commit it before scoring")
-    if git("status", "--porcelain", "--", PREREG_REL).strip():
-        raise PreregistrationError(f"{PREREG_REL} is modified since its commit")
-    return git("log", "-1", "--format=%H", "--", PREREG_REL).strip()
+def preregistration_commit(git=_git, rel: str = PREREG_REL) -> str:
+    if not git("ls-files", "--", rel).strip():
+        raise PreregistrationError(f"{rel} is not committed: commit it before scoring")
+    if git("status", "--porcelain", "--", rel).strip():
+        raise PreregistrationError(f"{rel} is modified since its commit")
+    return git("log", "-1", "--format=%H", "--", rel).strip()
+
+
+def preregistration_commits(git=_git, files: tuple[str, ...] = PREREG_FILES) -> dict[str, str]:
+    """file name → the commit it was read from; every file must be committed and unmodified."""
+    return {f.rsplit("/", 1)[-1]: preregistration_commit(git, f) for f in files}
+
+
+def with_g(report: dict) -> dict:
+    """Rule G on an agreement report: the kappa point estimate against G_KAPPA."""
+    if report.get("n"):
+        return {**report, "G": "pass" if report["kappa"] >= G_KAPPA else "fail"}
+    return report
 
 
 def score_question(lists: dict[str, list], grades: dict[str, int]) -> dict[str, dict]:
@@ -219,7 +232,10 @@ def _rule_line(name: str, r: dict) -> str:
 
 def render_report(s: dict) -> str:
     out = ["# Retrieval evaluation v2", ""]
-    if s.get("prereg_commit"):
+    if s.get("prereg_commits"):
+        files = ", ".join(f"{name} `{sha[:7]}`" for name, sha in s["prereg_commits"].items())
+        out.append(f"Pre-registration (eval/): {files}")
+    elif s.get("prereg_commit"):
         out.append(f"Pre-registration: `{s['prereg_commit'][:7]}` (eval/preregistration-v2.md)")
     if s.get("run"):
         out.append(f"Run: `{s['run']}`")
@@ -237,6 +253,13 @@ def render_report(s: dict) -> str:
             )
     else:
         out.append("Audit not run: results are unvalidated.")
+    for e in s.get("grader_earlier") or []:
+        if e.get("n"):
+            out.append(
+                f"Earlier round `{e['file']}`: kappa {e['kappa']:.2f} "
+                f"[{e['kappa_lo']:.2f}, {e['kappa_hi']:.2f}] on {e['n']} units → **{e['G']}** "
+                "(not used for the labels; see the pre-registration's amendments)."
+            )
     out += [
         "",
         f"## Rules (dev, passage, actual routing, {RULE_METRIC}, paired 95% CI)",
@@ -301,7 +324,7 @@ def render_report(s: dict) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    from eval.audit import AUDIT, agreement, merged
+    from eval.audit import AUDIT, EARLIER_AUDITS, agreement, merged
     from eval.grade import QRELS, RECHECK, read_jsonl, self_consistency
     from eval.questionset import SET_V2, load_set
     from eval.record import REPO_ROOT, _write_json
@@ -313,12 +336,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--set", type=Path, default=SET_V2)
     ap.add_argument("--qrels", type=Path, default=QRELS)
     ap.add_argument("--audit", type=Path, default=AUDIT)
+    ap.add_argument(
+        "--earlier-audit",
+        type=Path,
+        action="append",
+        help="answer file of an earlier, superseded round, reported only (default: round 1)",
+    )
     ap.add_argument("--no-ledger", action="store_true")
     args = ap.parse_args(argv)
     sys.stdout.reconfigure(errors="replace")  # Windows consoles can't print every char
 
     try:
-        prereg = preregistration_commit()
+        prereg_commits = preregistration_commits()
     except PreregistrationError as e:
         print(f"refusing to score: {e}")
         return 2
@@ -346,12 +375,16 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     summary = summarise(rows)
-    summary["prereg_commit"] = prereg
+    summary["prereg_commit"] = prereg = prereg_commits["preregistration-v2.md"]
+    summary["prereg_commits"] = prereg_commits
     summary["run"] = args.run.name
-    grader = agreement(qrels_rows, audit_rows) if audit_rows else {"n": 0}
-    if grader.get("n"):
-        grader["G"] = "pass" if grader["kappa"] >= G_KAPPA else "fail"
+    grader = with_g(agreement(qrels_rows, audit_rows)) if audit_rows else {"n": 0}
     summary["grader"] = grader
+    summary["grader_earlier"] = [
+        {"file": p.name, **with_g(agreement(qrels_rows, read_jsonl(p)))}
+        for p in (args.earlier_audit or EARLIER_AUDITS)
+        if read_jsonl(p)
+    ]
     summary["self_consistency"] = self_consistency(qrels_rows, read_jsonl(RECHECK))
     routing_path = Path(manifest["routing"]["path"])
     if not routing_path.is_absolute():
@@ -379,6 +412,7 @@ def main(argv: list[str] | None = None) -> int:
             "scored_at": datetime.now(UTC).isoformat(timespec="seconds"),
             "git_sha": (manifest.get("system", {}).get("git") or {}).get("sha"),
             "prereg_commit": prereg,
+            "prereg_commits": prereg_commits,
             "corpus_points": manifest.get("system", {}).get("corpus", {}).get("points"),
             "G": grader.get("G", "not run"),
             "verdicts": {k: v.get("verdict") for k, v in summary["rules"].items()},
