@@ -1,7 +1,7 @@
 """Retriever against a REAL Qdrant (filters, rosters, vector search).
 
 Runs only with `-m integration`. Uses a throwaway collection built with the
-production payload-index schema (data_pipeline/upload.py) and SYNTHETIC points,
+production payload-index schema (data_pipeline/corpus/load.py) and SYNTHETIC points,
 with no wiki text, and deletes it afterwards. It refuses to touch any collection
 not named `elden_ring_test_*`, so it is safe next to the real `elden_ring`.
 
@@ -147,7 +147,7 @@ def qdrant():
     from qdrant_client import QdrantClient
     from qdrant_client.models import Distance, PointStruct, VectorParams
 
-    import upload  # data_pipeline/upload.py: the production index schema
+    from corpus.load import ensure_payload_indexes  # the production index schema
 
     client = QdrantClient(
         host=os.getenv("QDRANT_TEST_HOST", "localhost"),
@@ -158,7 +158,7 @@ def qdrant():
     name = f"{TEST_PREFIX}{uuid.uuid4().hex[:8]}"
     assert name.startswith(TEST_PREFIX) and name != "elden_ring"
     client.create_collection(name, vectors_config=VectorParams(size=DIM, distance=Distance.COSINE))
-    upload.ensure_payload_indexes(client, name)
+    ensure_payload_indexes(client, name)
     vectors = _vectors(len(DOCS))
     client.upsert(
         name,

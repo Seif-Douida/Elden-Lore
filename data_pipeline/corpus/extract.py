@@ -1,61 +1,23 @@
-"""
-data_pipeline/scrape.py
+"""Page-level extractors, moved from the old scrape.py / common.py.
 
-Phase 2 of the pipeline: SCRAPE.
-
-Reads the manifest produced by discover.py (discovered_urls.jsonl), parses
-each page, and writes structured records to pages.jsonl.
-
-Because discovery already fetched every page into the HTML cache, scraping is
-normally cache-only and runs in seconds — so you can re-run it freely after
-tweaking any extractor below (dialogue, item descriptions, body cleaning…)
-without re-crawling the wiki. If a page somehow isn't cached, it is fetched
-on demand (rate-limited).
-
-Each output record (see common.WikiPage):
-    url, title, category, breadcrumb,
-    body_text, infobox, dialogue, item_descriptions,
-    image_url, internal_links, scraped_at
-
-Usage:
-    uv run python data_pipeline/scrape.py
-    uv run python data_pipeline/scrape.py --verbose
-    uv run python data_pipeline/scrape.py --limit 50
-    uv run python data_pipeline/scrape.py --fresh        # ignore existing pages.jsonl
+Breadcrumb, title, category, image, infobox, the stat card, dialogue, item descriptions
+and walkthrough detection. Behaviour is unchanged except: `normalise` also straightens
+curly apostrophes, and `extract_infobox` reads only the `div.infobox` table.
 """
 
 from __future__ import annotations
 
-import argparse
-import asyncio
-import json
 import re
 
-import httpx
 from bs4 import BeautifulSoup, NavigableString, Tag
-from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
 
-from common import (
-    BASE_URL,
-    DISCOVERED_FILE,
-    OUTPUT_FILE,
-    WikiPage,
-    build_client,
-    console,
-    extract_breadcrumb,
-    extract_title,
-    fetch,
-    infer_category,
-    is_cached,
-    is_wiki_page,
-    to_absolute,
-)
+from corpus.urls import BASE_URL
 
 # ── Text normalisation ────────────────────────────────────────────────────────
 
 
 def normalise(text: str) -> str:
-    text = text.replace("\xa0", " ")
+    text = text.replace("\xa0", " ").replace("’", "'").replace("‘", "'")
     text = re.sub(r"[ \t]+", " ", text)
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
@@ -101,7 +63,7 @@ def strip_noise(soup: BeautifulSoup) -> None:
 # ── Diamond nav-list detection ────────────────────────────────────────────────
 
 
-def _is_nav_list(text: str) -> bool:
+def is_nav_list(text: str) -> bool:
     """True if text is a ♦-separated navigation link list (not real content)."""
     if "♦" not in text or text.count("♦") < 2:
         return False
@@ -193,7 +155,7 @@ _NAV_CATEGORY_TERMS = frozenset(
 )
 
 
-def _is_category_nav(items: list[str]) -> bool:
+def is_category_nav(items: list[str]) -> bool:
     """True if a list is a category/type navigation list (footer 'related types'),
     not real content. Requires 4+ items that are ≥60% known category terms."""
     if len(items) < 4:
@@ -202,7 +164,7 @@ def _is_category_nav(items: list[str]) -> bool:
     return hits / len(items) >= 0.6
 
 
-def _li_own_text(li: Tag) -> str:
+def li_own_text(li: Tag) -> str:
     """A list item's OWN text, excluding any nested <ul>/<ol> — those children are
     emitted on their own iteration, so nothing gets merged/bundled into one line."""
     parts: list[str] = []
@@ -213,7 +175,7 @@ def _li_own_text(li: Tag) -> str:
         piece = child.get_text(" ", strip=True) if name else str(child).strip()
         if piece:
             parts.append(piece)
-    return _clean_body_line(" ".join(parts))
+    return clean_body_line(" ".join(parts))
 
 
 # ── Image ─────────────────────────────────────────────────────────────────────
@@ -270,22 +232,26 @@ def _is_mashed_stats(key: str, val: str) -> bool:
 
 
 def extract_infobox(soup: BeautifulSoup) -> dict[str, str]:
+    """The infobox's 2-cell rows as {label: value} (only `div.infobox`, not body tables).
+
+    Values keep word boundaries ("480,000 Malenia's Great Rune ..."); the mashed-stats test
+    still runs on the run-together text, which is what identifies a stat grid."""
     infobox: dict[str, str] = {}
-    for table in soup.select("table.wiki_table, table.infobox")[:2]:
+    for table in soup.select("div.infobox table"):
         for row in table.find_all("tr"):
             cells = row.find_all(["td", "th"])
             if len(cells) == 2:
-                k = normalise(cells[0].get_text(strip=True))
-                v = normalise(cells[1].get_text(strip=True))
+                tight_k = normalise(cells[0].get_text(strip=True))
+                tight_v = normalise(cells[1].get_text(strip=True))
+                k = " ".join(normalise(cells[0].get_text(" ", strip=True)).split())
+                v = " ".join(normalise(cells[1].get_text(" ", strip=True)).split())
                 if not k or not v or len(k) >= 80:
                     continue
-                if _is_nav_list(k) or _is_nav_list(v):
+                if is_nav_list(k) or is_nav_list(v):
                     continue
-                if _is_mashed_stats(k, v):
-                    continue  # garbled stat grid — body has it cleanly
+                if _is_mashed_stats(tight_k, tight_v):
+                    continue  # garbled stat grid; the body has it cleanly
                 infobox[k] = v
-            # Single-cell rows are section headings (page title etc.) — skip them.
-            # We no longer store a "_section" key; it was pure noise.
     return infobox
 
 
@@ -539,98 +505,16 @@ def extract_item_descriptions(soup: BeautifulSoup) -> list[str]:
     return descs
 
 
-# ── Body text ─────────────────────────────────────────────────────────────────
-
 # Inline-noise patterns to remove from body lines.
 _MAP_LINK_RE = re.compile(r"\[\s*(Elden Ring\s+)?Map Link\s*\]", re.I)
 _BRACKET_NOISE = re.compile(r"\[\s*\]")  # empty brackets left after removal
 
 
-def _clean_body_line(text: str) -> str:
+def clean_body_line(text: str) -> str:
     text = _MAP_LINK_RE.sub("", text)
     text = _BRACKET_NOISE.sub("", text)
     return normalise(text)
 
-
-def extract_body_text(soup: BeautifulSoup) -> str:
-    """
-    Build the body text while PRESERVING heading structure so the chunker can
-    later split pages by section. Headings (h2/h3/h4) are emitted on their own
-    line prefixed with a '## ' marker; the chunker splits on these.
-
-    Also removes inline '[ Map Link ]' noise and skips ♦ nav lists.
-    """
-    content = (
-        soup.select_one("div#wiki-content-block, div.wiki-content, article, div[role='main']")
-        or soup.find("body")
-        or soup
-    )
-
-    out: list[str] = []
-    seen_headings: set[str] = set()
-    nav_cache: dict[int, bool] = {}
-
-    def _list_is_nav(lst: Tag) -> bool:
-        lid = id(lst)
-        if lid not in nav_cache:
-            items = [_li_own_text(li) for li in lst.find_all("li", recursive=False)]
-            nav_cache[lid] = _is_category_nav([i for i in items if i])
-        return nav_cache[lid]
-
-    for el in content.find_all(["p", "li", "h2", "h3", "h4", "td"]):
-        # ── List items ────────────────────────────────────────────────────────
-        # The old code filtered each <li> with len<20, silently dropping any
-        # short-named entry (4 of the 9 Legendary Armaments, boss stat rows, drop
-        # tables). Instead: keep each <li>'s OWN text (nested sub-lists handled on
-        # their own iteration, so nothing is merged/bundled), recovering short
-        # names — and drop only whole lists that are category/type NAVIGATION.
-        if el.name == "li":
-            text = _li_own_text(el)
-            if not text or _is_nav_list(text):
-                continue
-            lst = el.find_parent(["ul", "ol"])
-            if lst is not None and _list_is_nav(lst):
-                continue  # footer 'related types' nav — drop
-            out.append(text)
-            continue
-
-        raw = el.get_text(separator=" ", strip=True)
-        if not raw:
-            continue
-
-        if el.name in ("h2", "h3", "h4"):
-            heading = _clean_body_line(raw)
-            # Skip empty or duplicate headings (Fextralife repeats the tab labels)
-            if not heading or heading in seen_headings:
-                continue
-            seen_headings.add(heading)
-            out.append(f"## {heading}")
-            continue
-
-        text = _clean_body_line(raw)
-        if len(text) < 20 or _is_nav_list(text):
-            continue
-        out.append(text)
-
-    return normalise("\n".join(out))
-
-
-# ── Internal links (for the record; tables kept intact here) ──────────────────
-
-
-def extract_internal_links(soup: BeautifulSoup) -> list[str]:
-    seen: set[str] = set()
-    links: list[str] = []
-    content = soup.select_one("div#wiki-content-block, div.wiki-content, article") or soup
-    for a in content.find_all("a", href=True):
-        url = to_absolute(a["href"])
-        if url and is_wiki_page(url) and url not in seen:
-            seen.add(url)
-            links.append(url)
-    return links
-
-
-# ── Full page parser ──────────────────────────────────────────────────────────
 
 # A page is treated as a "walkthrough" (huge, section-structured, chunked
 # specially) if its title says so or its body is very large.
@@ -638,7 +522,7 @@ _WALKTHROUGH_TITLE_RE = re.compile(r"walkthrough|game progress route", re.I)
 _WALKTHROUGH_MIN_LEN = 50_000
 
 
-def _detect_doc_type(title: str, breadcrumb: list[str], body_len: int) -> str:
+def detect_doc_type(title: str, breadcrumb: list[str], body_len: int) -> str:
     crumb = " / ".join(breadcrumb).lower()
     if _WALKTHROUGH_TITLE_RE.search(title):
         return "walkthrough"
@@ -649,169 +533,108 @@ def _detect_doc_type(title: str, breadcrumb: list[str], body_len: int) -> str:
     return "page"
 
 
-def parse_page(html: str, url: str, category: str) -> WikiPage:
-    # Breadcrumb is read before noise stripping (its container is in NOISE_SELECTORS)
-    soup = BeautifulSoup(html, "lxml")
-    breadcrumb = extract_breadcrumb(soup)
+# ── Category inference ────────────────────────────────────────────────────────
+# Maps breadcrumb segment keywords to a RAG category. Ordered most-specific
+# to least-specific; the first match (scanning the breadcrumb from the deepest
+# segment up) wins.
 
-    # The manifest already carries a category, but we re-confirm from the
-    # breadcrumb here so re-running scrape picks up any category-map changes.
-    if breadcrumb:
-        category = infer_category(breadcrumb, category)
+BREADCRUMB_CATEGORY_MAP: list[tuple[str, str]] = [
+    ("Bosses", "boss"),
+    ("Creatures", "boss"),
+    ("Enemies", "boss"),
+    ("NPCs", "quest"),
+    ("Merchants", "quest"),
+    ("Side Quests", "quest"),
+    ("Quests", "quest"),
+    ("Walkthrough", "quest"),
+    ("Endings", "quest"),
+    ("Crafting", "quest"),
+    ("Locations", "location"),
+    ("Sites of Grace", "location"),
+    ("Legacy Dungeons", "location"),
+    ("Lore", "lore"),
+    ("Weapons", "item"),
+    ("Armor", "item"),
+    ("Shields", "item"),
+    ("Talismans", "item"),
+    ("Sorceries", "item"),
+    ("Incantations", "item"),
+    ("Spirit Ashes", "item"),
+    ("Ashes of War", "item"),
+    ("Skills", "item"),
+    ("Upgrades", "item"),
+    ("Key Items", "item"),
+    ("Consumables", "item"),
+    ("Stats", "lore"),
+    ("Status Effects", "lore"),
+    ("Classes", "lore"),
+    ("Character", "lore"),
+    ("General Information", "lore"),
+]
 
-    title = extract_title(soup)
-    internal_links = extract_internal_links(soup)
-
-    strip_noise(soup)
-
-    body_text = extract_body_text(soup)
-    doc_type = _detect_doc_type(title, breadcrumb, len(body_text))
-
-    return WikiPage(
-        url=url,
-        title=title,
-        category=category,
-        doc_type=doc_type,
-        breadcrumb=breadcrumb,
-        body_text=body_text,
-        infobox=extract_infobox(soup),
-        stats=extract_stats(soup),
-        dialogue=extract_dialogue(soup),
-        item_descriptions=extract_item_descriptions(soup),
-        image_url=extract_image_url(soup),
-        internal_links=internal_links,
-    )
+# ── Breadcrumb + title extraction ─────────────────────────────────────────────
 
 
-# ── Manifest loader ───────────────────────────────────────────────────────────
+def extract_breadcrumb(soup: BeautifulSoup) -> list[str]:
+    """
+    Extract the breadcrumb trail from:
+        <div id="breadcrumbs-container">
+          <a href="...">World Information</a>
+          <a href="...">Locations</a>
+          <div id="breadcrumbs-bcontainer" style="display:none;">
+            <a href="#" id="btnCreateBreadcrumb">+</a>   <!-- editor button -->
+          </div>
+        </div>
 
-
-def load_manifest() -> list[tuple[str, str]]:
-    if not DISCOVERED_FILE.exists():
+    Returns e.g. ["World Information", "Locations", "Caelid"].
+    Returns [] when the page has no breadcrumb (top-level hub pages).
+    """
+    container = soup.find(id="breadcrumbs-container")
+    if not container:
         return []
-    out: list[tuple[str, str]] = []
-    with DISCOVERED_FILE.open(encoding="utf-8") as f:
-        for line in f:
-            try:
-                obj = json.loads(line)
-                out.append((obj["url"], obj["category"]))
-            except Exception:
-                pass
-    return out
+
+    # Drop the hidden editor sub-div (the '+' button)
+    editor_div = container.find(id="breadcrumbs-bcontainer")
+    if editor_div:
+        editor_div.decompose()
+
+    segments: list[str] = []
+    for a in container.find_all("a"):
+        href = a.get("href", "")
+        text = a.get_text(strip=True)
+        if not text or len(text) <= 1:
+            continue
+        if text in ("Elden Ring Wiki", ">", "/", "»", "+"):
+            continue
+        if href in ("#", ""):
+            continue
+        segments.append(text)
+
+    return segments
 
 
-# ── Main scrape ───────────────────────────────────────────────────────────────
+def extract_title(soup: BeautifulSoup) -> str:
+    """Page title, with the '| Elden Ring Wiki' suffix stripped."""
+    pt = soup.find(id="page-title")
+    if pt:
+        return pt.get_text(strip=True).split("|")[0].strip()
+    h1 = soup.find("h1")
+    if h1:
+        return h1.get_text(strip=True).split("|")[0].strip()
+    t = soup.find("title")
+    if t:
+        return t.get_text(strip=True).split("|")[0].strip()
+    return "Unknown"
 
 
-async def scrape(
-    limit: int | None = None,
-    verbose: bool = False,
-    fresh: bool = False,
-) -> None:
-    manifest = load_manifest()
-    if not manifest:
-        console.print(f"[red]No manifest at {DISCOVERED_FILE}.[/red] Run discover.py first.")
-        return
-
-    if limit:
-        manifest = manifest[:limit]
-
-    console.print(
-        f"[bold cyan]Scraping {len(manifest)} pages[/bold cyan] (from manifest {DISCOVERED_FILE})"
-    )
-
-    # Resume support, unless --fresh
-    already: set[str] = set()
-    if fresh and OUTPUT_FILE.exists():
-        OUTPUT_FILE.unlink()
-    elif OUTPUT_FILE.exists():
-        with OUTPUT_FILE.open(encoding="utf-8") as f:
-            for line in f:
-                try:
-                    already.add(json.loads(line)["url"])
-                except Exception:
-                    pass
-        if already:
-            console.print(f"  Resuming: {len(already)} pages already scraped.")
-
-    OUTPUT_FILE.parent.mkdir(parents=True, exist_ok=True)
-    sem = asyncio.Semaphore(1)
-    last_t = [0.0]
-    errors: list[tuple[str, str]] = []
-    uncached = 0
-
-    async with build_client() as client:
-        with Progress(
-            SpinnerColumn(),
-            TextColumn("[progress.description]{task.description}"),
-            BarColumn(),
-            TaskProgressColumn(),
-            console=console,
-        ) as progress:
-            task = progress.add_task("Scraping...", total=len(manifest))
-            with OUTPUT_FILE.open("a", encoding="utf-8") as out_f:
-                for url, category in manifest:
-                    progress.update(task, advance=1, description=f"[cyan]{url.split('/')[-1][:45]}")
-                    if url in already:
-                        continue
-                    if not is_cached(url):
-                        uncached += 1
-                    try:
-                        html = await fetch(client, url, sem, last_t, verbose=verbose)
-                        page = parse_page(html, url, category)
-                        if len(page.body_text) < 80:
-                            if verbose:
-                                console.print(
-                                    f"  [yellow][skip — too short][/yellow] {url.split('/')[-1]}"
-                                )
-                            continue
-                        out_f.write(json.dumps(page.to_dict(), ensure_ascii=False) + "\n")
-                        out_f.flush()
-                        if verbose:
-                            crumb = " / ".join(page.breadcrumb) if page.breadcrumb else "—"
-                            console.print(
-                                f"  [green][ok][/green] {page.title[:45]}  "
-                                f"[dim][{page.category}] {crumb}[/dim]"
-                            )
-                    except httpx.HTTPStatusError as e:
-                        if e.response.status_code != 404:
-                            errors.append((url, f"HTTP {e.response.status_code}"))
-                    except Exception as e:
-                        errors.append((url, str(e)))
-
-    total = 0
-    if OUTPUT_FILE.exists():
-        with OUTPUT_FILE.open(encoding="utf-8") as f:
-            total = sum(1 for _ in f)
-
-    console.print(f"\n[bold green]Done![/bold green] {total} pages → {OUTPUT_FILE}")
-    if uncached:
-        console.print(f"[dim]{uncached} pages were fetched live (not in cache).[/dim]")
-    if errors:
-        console.print(f"[yellow]{len(errors)} non-404 errors:[/yellow]")
-        for url, err in errors[:10]:
-            console.print(f"  {url}: {err}")
-        if len(errors) > 10:
-            console.print(f"  ...and {len(errors) - 10} more")
-
-
-# ── CLI ───────────────────────────────────────────────────────────────────────
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Elden Ring wiki — scrape phase (parse from cache)"
-    )
-    parser.add_argument(
-        "--limit", type=int, default=None, help="Scrape at most N pages from the manifest"
-    )
-    parser.add_argument("--verbose", action="store_true", help="Print each page as it is parsed")
-    parser.add_argument(
-        "--fresh", action="store_true", help="Ignore and overwrite any existing pages.jsonl"
-    )
-    args = parser.parse_args()
-    asyncio.run(scrape(limit=args.limit, verbose=args.verbose, fresh=args.fresh))
-
-
-if __name__ == "__main__":
-    main()
+def infer_category(breadcrumb: list[str], default: str) -> str:
+    """
+    Assign a RAG category from the breadcrumb.
+    Scans segments from the deepest up; first keyword match wins.
+    Falls back to `default` if nothing matches.
+    """
+    for segment in reversed(breadcrumb):
+        for keyword, category in BREADCRUMB_CATEGORY_MAP:
+            if keyword.lower() in segment.lower():
+                return category
+    return default

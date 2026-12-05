@@ -10,16 +10,18 @@ Why frequencies: when a fuzzy match is ambiguous between near-duplicate names
 that actually appears most often as a filterable entity in the corpus — i.e. the
 one most likely to return results from Qdrant.
 
-Output:
+Output (default):
     backend/core/data/gazetteer.json
         { "entities": { "<canonical name>": <count>, ... }, "count": N }
 
-Usage:
-    uv run python backend/core/build_gazetteer.py
+Usage (from the repo root, with a build's chunks):
+    uv run python backend/core/build_gazetteer.py --chunks <build dir>/chunks.jsonl
+    (<build dir> = data_pipeline/data/builds/<id>)
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 from collections import Counter
 from pathlib import Path
@@ -28,39 +30,50 @@ from rich.console import Console
 
 console = Console()
 
-# chunks.jsonl lives in the data pipeline output
-CHUNKS_FILE = Path("data_pipeline/data/chunks.jsonl")
-OUT_DIR = Path("backend/core/data")
-OUT_FILE = OUT_DIR / "gazetteer.json"
+OUT_FILE = Path(__file__).resolve().parent / "data" / "gazetteer.json"
 
 
-def build() -> None:
-    if not CHUNKS_FILE.exists():
-        console.print(f"[red]No chunks file at {CHUNKS_FILE}[/red]")
-        return
+def build(chunks_file: Path, out_file: Path) -> Counter[str]:
+    """Count every chunk's entities[] into out_file; FileNotFoundError if chunks_file is missing."""
+    if not chunks_file.exists():
+        raise FileNotFoundError(f"no chunks file at {chunks_file}")
 
     counter: Counter[str] = Counter()
     n_chunks = 0
-    for line in CHUNKS_FILE.open(encoding="utf-8"):
-        n_chunks += 1
-        chunk = json.loads(line)
-        for ent in chunk.get("entities", []):
-            ent = ent.strip()
-            if ent:
-                counter[ent] += 1
+    with chunks_file.open(encoding="utf-8") as f:
+        for line in f:
+            if not line.strip():
+                continue
+            n_chunks += 1
+            for ent in json.loads(line).get("entities", []):
+                ent = ent.strip()
+                if ent:
+                    counter[ent] += 1
 
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    out_file.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "entities": dict(counter),  # name → frequency across all chunks
         "count": len(counter),
     }
-    OUT_FILE.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    out_file.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
     console.print(f"[green]Built gazetteer[/green] from {n_chunks} chunks")
     console.print(f"  unique entities: {len(counter)}")
     console.print(f"  most common: {counter.most_common(8)}")
-    console.print(f"  → {OUT_FILE}")
+    console.print(f"  → {out_file}")
+    return counter
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(description="Build core/data/gazetteer.json from chunks.jsonl.")
+    ap.add_argument("--chunks", type=Path, required=True, help="a build's chunks.jsonl")
+    ap.add_argument("--out", type=Path, default=OUT_FILE, help=f"default: {OUT_FILE.name}")
+    args = ap.parse_args(argv)
+    try:
+        build(args.chunks, args.out)
+    except FileNotFoundError as e:
+        raise SystemExit(str(e)) from None
 
 
 if __name__ == "__main__":
-    build()
+    main()

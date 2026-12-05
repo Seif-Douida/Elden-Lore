@@ -101,13 +101,13 @@ pick:     gemini-decision-1 ─▶ the router chain
 
 ### Tests
 
-568 tests run in CI ([`ci.yml`](.github/workflows/ci.yml)) on every push and pull request.
-Counted on 2026-12-04:
+695 tests run in CI ([`ci.yml`](.github/workflows/ci.yml)) on every push and pull request.
+Counted on 2026-12-05:
 
 | Suite | Tests | What it covers |
 |---|---|---|
-| Backend unit | 489 | router guards, entity resolver, retriever filters, LLM fallback chain, API limits and identity, SSE events, eval metrics. No network, GPU, LLM or Qdrant. One known chunker bug is pinned as an expected failure. |
-| Backend integration | 22 | retrieval against a real Qdrant; the daily budget and retention against a real Postgres |
+| Backend unit | 613 | router guards, entity resolver, retriever filters, LLM fallback chain, API limits and identity, SSE events, eval metrics, the corpus build. No network, GPU, LLM or Qdrant. |
+| Backend integration | 25 | retrieval, and loading a corpus build into a new collection behind an alias, against a real Qdrant; the daily budget and retention against a real Postgres |
 | Server without torch | 23 | the API imports without the data-pipeline libraries; ONNX query vectors match committed PyTorch reference vectors |
 | Frontend unit (Vitest) | 18 | the SSE parser, the visitor id, error messages |
 | Frontend end-to-end (Playwright) | 16 | the chat UI against a mocked backend, on a desktop and a phone-sized screen: streaming, errors, tone, limits, the first screen, deleting a chat, images |
@@ -266,7 +266,8 @@ cd backend && uv run --no-sync alembic upgrade head && cd ..
 
 ### 3. Load the corpus
 
-The full data pipeline (scrape the wiki, chunk, GPU-embed ~39k passages) takes hours and needs a
+The corpus is built offline ([`data_pipeline/build_corpus.py`](data_pipeline/build_corpus.py))
+from a local copy of the wiki's pages that this repository does not include, then embedded on a
 GPU. To run the app, restore the prebuilt Qdrant snapshot instead. Download
 `elden_ring-embeddings_v2.snapshot` ([Google Drive](https://drive.google.com/file/d/1HvlmUeuHTYjRY25N2NBZF7gF2jzFEspH/view?usp=sharing), 243 MB),
 check that its SHA-256 matches the one in [`deploy/corpus.json`](deploy/corpus.json), then upload
@@ -313,7 +314,7 @@ backend/
           pipeline · generate · prompts
   eval/   frozen question set · committed runs + ledger · embedder parity report
 data_pipeline/
-  discover · scrape · chunker · embed · upload   (offline corpus build)
+  build_corpus.py · corpus/ (inventory · parse · chunk · embed · load)   (offline corpus build)
 deploy/
   compose stack · Caddy · host scripts · canary  (production, see deploy/README.md)
 frontend/

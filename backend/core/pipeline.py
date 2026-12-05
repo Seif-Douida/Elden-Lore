@@ -28,7 +28,7 @@ from core.router import ResolvedDecision, Router
 
 # Facet whitelist — the LLM sometimes emits junk keys ('enumerate_group' inside
 # facets) or malformed ones; only these reach the retriever as hard filters.
-# Every key here must exist as a payload field (data_pipeline/chunker.py
+# Every key here must exist as a payload field (data_pipeline/corpus/facets.py
 # compute_facets), or the hard filter can only ever match nothing.
 _FACET_KEYS = {
     "dlc",

@@ -337,3 +337,109 @@ def make_gate(
         chat_limiter=SlidingWindowLimiter(list(chat_rules), clock=clock),
         create_limiter=SlidingWindowLimiter(list(create_rules), clock=clock),
     )
+
+
+# ── Wiki pages (data_pipeline/corpus) ─────────────────────────────────────────
+# Hand-written HTML in the old Fextralife layout. It copies the markup patterns
+# only; no wiki text is ever committed (cached pages stay local).
+
+WIKI = "https://eldenring.wiki.fextralife.com"
+
+
+def wiki_url(title: str) -> str:
+    return f"{WIKI}/{title.replace(' ', '+')}"
+
+
+def wiki_html(
+    title: str,
+    body: str = "",
+    *,
+    url: str | None = None,
+    breadcrumb: tuple[str, ...] | list[str] = (),
+    infobox: str = "",
+    canonical: bool = True,
+    head: str = "",
+) -> str:
+    """A cached page: canonical link, page title, breadcrumbs, the content block."""
+    link = f'<link rel="canonical" href="{url or wiki_url(title)}" />' if canonical else ""
+    crumbs = "".join(f'<a href="{wiki_url(c)}">{c}</a>' for c in breadcrumb)
+    return (
+        f"<html><head><title>{title} | Elden Ring Wiki</title>{link}{head}</head><body>"
+        f'<div id="breadcrumbs-container"><a href="{WIKI}/Elden+Ring+Wiki">Elden Ring Wiki</a>'
+        f'{crumbs}<div id="breadcrumbs-bcontainer" style="display:none;">'
+        f'<a href="#" id="btnCreateBreadcrumb">+</a></div></div>'
+        f'<h1 id="page-title">{title} | Elden Ring Wiki</h1>'
+        f'<div id="wiki-content-block">{infobox}{body}</div>'
+        "</body></html>"
+    )
+
+
+def write_cache(cache_dir, url: str, html: str, mtime: float | None = None):
+    """Write `html` where the old scraper cached `url` (md5 of the URL); optional mtime."""
+    import hashlib
+    import os
+    from pathlib import Path
+
+    cache_dir = Path(cache_dir)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    path = cache_dir / f"{hashlib.md5(url.encode()).hexdigest()}.html"
+    path.write_text(html, encoding="utf-8")
+    if mtime is not None:
+        os.utime(path, (mtime, mtime))
+    return path
+
+
+# ── Corpus builds: embed / load (data_pipeline/corpus) ───────────────────────
+
+
+def synthetic_chunk(i: int, title: str | None = None) -> dict:
+    """A chunk row in the build's JSON shape with synthetic text; chunk_id = i + 1 in hex."""
+    title = title or f"Page {i}"
+    return {
+        "chunk_id": f"{i + 1:016x}",
+        "text": f"[{title}]\nSynthetic passage {i}.",
+        "raw_text": f"Synthetic passage {i}.",
+        "url": wiki_url(title),
+        "title": title,
+        "category": "item",
+        "doc_type": "page",
+        "breadcrumb": [],
+        "section_heading": "Overview",
+        "chunk_type": "body",
+        "entities": [title],
+        "image_url": None,
+        "source_type": "wiki",
+        "facets": {"dlc": False, "subject": title},
+        "stats": {},
+    }
+
+
+def unit_vectors_for(texts: list[str], dim: int = 768):
+    """A fake bge encoder: one deterministic unit vector per text."""
+    import hashlib
+
+    import numpy as np
+
+    rows = []
+    for text in texts:
+        seed = int(hashlib.sha256(text.encode()).hexdigest()[:8], 16)
+        v = np.random.default_rng(seed).normal(size=dim)
+        rows.append(v / np.linalg.norm(v))
+    return np.asarray(rows, dtype=np.float32)
+
+
+def make_embedded_build(root, build_id: str, chunks: list[dict]):
+    """builds/<build_id>/ under `root` with chunks.jsonl and a finished embeddings/."""
+    from pathlib import Path
+
+    from corpus import build, embed
+
+    out = Path(root) / "builds" / build_id
+    out.mkdir(parents=True)
+    build.write_jsonl(out / "chunks.jsonl", chunks)
+    cache = embed.EmbedCache(Path(root) / f"embed_cache_{build_id}.sqlite")
+    try:
+        embed.embed_build(out, unit_vectors_for, cache)
+    finally:
+        cache.close()
+    return out

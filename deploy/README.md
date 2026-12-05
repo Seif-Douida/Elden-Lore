@@ -9,7 +9,7 @@ directory, except one secrets file that never leaves the VM.
 | Website | Vercel project `elden-path` | `eldenpath.seifdouida.me`, `elden-path.vercel.app` |
 | HTTPS + reverse proxy | Caddy (`compose.yaml`) | `api.eldenpath.seifdouida.me`, Let's Encrypt, the only public ports (80, 443) |
 | API | `ghcr.io/seif-douida/elden-path-api:sha-<commit>` | built by `.github/workflows/image.yml` (arm64) |
-| Corpus | Qdrant 1.16.1, collection `elden_ring` | loaded from a snapshot (`corpus.json`); host-only port 6333 |
+| Corpus | Qdrant 1.16.1, collection `elden_ring` | loaded from a snapshot (`corpus.json`); host-only port 6333; from the M4b rollout on, served through the alias `elden_ring_live` |
 | Conversations + daily budget | Postgres 16 | not published |
 | Secrets | `/opt/elden-path/.env` (mode 600) | template: `env.example` |
 | Backups | OCI Object Storage `elden-path-backups` | `pg/` nightly, `corpus/` per corpus version; no keys on the VM |
@@ -36,12 +36,42 @@ then deploy the older commit.
 in `/opt/elden-path/.env`, then `deploy/host/deploy.sh <current sha>`. The daily question budget
 (`DAILY_QUESTION_BUDGET`) and per-IP limits work the same way.
 
+## Switch the corpus, roll it back
+
+A corpus is never overwritten. Each build is restored into its own collection
+(`elden_ring_<build-id>`) beside the served one; the alias `elden_ring_live` (`corpus.json`
+`"alias"`) names the collection the API reads.
+
+```bash
+cd /opt/elden-path/repo
+deploy/host/restore-corpus.sh /opt/elden-path/backups/<file> --collection elden_ring_<build-id>
+deploy/host/switch-corpus.sh elden_ring_<build-id>   # prints the previous target
+deploy/host/switch-corpus.sh <previous target>       # rollback
+```
+
+`restore-corpus.sh` refuses a name that is already a collection or an alias (the name defaults to
+`corpus.json`'s `collection`). `switch-corpus.sh` checks that the collection is green, has the
+manifest's vector size (and `corpus.json`'s point count when it is that collection), moves the
+alias in one request and reads it back; a failed check changes nothing. If the corpus came with
+a new image, roll that back too: `deploy/host/deploy.sh "$(cat /opt/elden-path/last-good)"`.
+
+The previous collection is kept until the next milestone. Both fit under Qdrant's 1.5 GB cap: in
+the local rehearsal (2026-12-04), two copies of today's corpus showed 304 MiB in `docker stats`,
+three 680 MiB (182 MiB of it Qdrant's own memory, the rest file cache the kernel gives back under
+the cap). At the next milestone, delete the old one with
+`curl -X DELETE http://127.0.0.1:6333/collections/<name>`, after checking
+`curl -s http://127.0.0.1:6333/aliases`: never delete the alias's target.
+
+**One-time alias creation** (a step of the M4b rollout, before the M4b deploy):
+`deploy/host/switch-corpus.sh elden_ring`. The alias then points at the collection served today,
+so the M4b image, which reads `elden_ring_live`, serves the same corpus.
+
 ## Backups and the restore drill
 
 - `elden-backup.timer` (12:30 UTC): `pg_dump` → `pg/` offsite, 30 days kept (3 on the VM), with
   the row counts taken at backup time.
 - `elden-prune.timer` (12:45 UTC): deletes anonymous conversations idle > `RETENTION_DAYS` (90).
-- The corpus only changes on re-ingest: after an `upload.py --recreate`, take a new snapshot,
+- The corpus only changes with a new build: take its snapshot (`build_corpus.py snapshot`),
   update `corpus.json`, upload it under `corpus/`.
 - **Restore drill** — `deploy/host/restore-drill.sh` restores the newest dump and the corpus into
   scratch copies, checks them against live, prints the recovery time, and deletes the copies.
@@ -107,6 +137,7 @@ Each step prints PASS/FAIL; don't continue past a FAIL.
    interrupted copy resumes with `sftp` → `reput <local> <remote>`), then
    `deploy/host/restore-corpus.sh /opt/elden-path/backups/<file>` (checks sha256, points,
    dimension, a search, and waits up to 10 min while Qdrant re-optimizes: status yellow → green),
+   then `deploy/host/switch-corpus.sh <collection>` (the alias the API reads; from M4b on),
    then copy it to the bucket, where the restore drill finds it:
 
    ```bash
