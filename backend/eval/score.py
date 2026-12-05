@@ -13,6 +13,7 @@ into every summary and ledger row. No LLM and no Qdrant: lists are already saved
 A second corpus (M4, preregistration-v4.md) is scored on every label file, merged in order
 (--qrels and --audit repeat; the first --audit is rule G's round, later ones are spot audits).
 --out writes elsewhere, so re-scoring the M5a baseline leaves its published files as they are.
+Scoring refuses to overwrite a record scored on other label files (pass --out instead).
 """
 
 from __future__ import annotations
@@ -92,6 +93,19 @@ def scoring_code(git=None) -> dict:
         "sha": git("rev-parse", "HEAD"),
         "dirty": bool(git("status", "--porcelain", "--", "backend/eval").strip()),
     }
+
+
+def out_conflict(out_dir: Path, label_files: dict, default_labels: bool) -> str | None:
+    """Why scoring must not write into `out_dir`, or None. A scored record is never overwritten
+    by a scoring on other label files. M5a's records predate `label_files`; they were scored on
+    the default labels, so only those may re-score them in place."""
+    path = out_dir / "summary.json"
+    if not path.exists():
+        return None
+    recorded = json.loads(path.read_text(encoding="utf-8")).get("inputs", {}).get("label_files")
+    if (recorded is None and default_labels) or recorded == label_files:
+        return None
+    return f"{path} was scored on other label files; pass --out <a new dir>"
 
 
 def label_file_hashes(paths) -> dict[str, str | None]:
@@ -453,6 +467,11 @@ def main(argv: list[str] | None = None) -> int:
     earlier_paths = args.earlier_audit or list(EARLIER_AUDITS)
     recheck_paths = args.recheck or [RECHECK]
     out_dir = args.out or args.run
+    label_files = label_file_hashes([*qrels_paths, *audit_paths, *earlier_paths, *recheck_paths])
+    conflict = out_conflict(out_dir, label_files, args.qrels is None and args.audit is None)
+    if conflict:
+        print(f"refusing to score: {conflict}")
+        return 2
 
     manifest = json.loads((args.run / "manifest.json").read_text(encoding="utf-8"))
     questions = {q["id"]: q for q in load_set(args.set)["questions"]}
@@ -489,9 +508,7 @@ def main(argv: list[str] | None = None) -> int:
     summary["inputs"] = {
         "set_sha256": committed_sha256(args.set),
         "lists_sha256": committed_sha256(args.run / "lists.jsonl"),
-        "label_files": label_file_hashes(
-            [*qrels_paths, *audit_paths, *earlier_paths, *recheck_paths]
-        ),
+        "label_files": label_files,
         "scoring_code": scoring_code(),
         "labels": len(labels),
         "maintainer_labels": sum(1 for r in labels if r["source"] == "maintainer"),

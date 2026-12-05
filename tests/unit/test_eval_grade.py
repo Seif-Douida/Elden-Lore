@@ -347,3 +347,14 @@ def test_recheck_regrades_a_share_of_the_labels_file_given(tmp_path, monkeypatch
     assert grade.main(argv) == 0
     again = grade.read_jsonl(out)
     assert len(again) == 2 and {r["unit"] for r in again} <= set(ids)
+
+
+@pytest.mark.parametrize("extra", [[], ["--recheck"]])
+def test_out_is_required_so_frozen_label_files_are_never_appended(tmp_path, monkeypatch, extra):
+    from eval import grade
+
+    args, _ = _grading_inputs(tmp_path, ["alpha text"])
+    monkeypatch.setattr(grade, "make_invoke", _fake_make_invoke([]))
+    with pytest.raises(SystemExit) as exc:
+        grade.main([*args, *extra, "--pace", "0"])
+    assert exc.value.code == 2

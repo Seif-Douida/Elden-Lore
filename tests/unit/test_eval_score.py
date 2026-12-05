@@ -368,3 +368,48 @@ def test_scores_into_out_and_records_every_label_file(tmp_path, monkeypatch):
         "v2_m4_recheck.jsonl",
     ]
     assert summary["inputs"]["maintainer_labels"] == 2
+
+
+def _scoring_inputs(tmp_path):
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "manifest.json").write_text(
+        json.dumps({"routing": {"path": str(tmp_path / "no_routing.jsonl")}}), encoding="utf-8"
+    )
+    _jsonl(run / "lists.jsonl", [{"qid": "q1", "lists": {"boost_actual": ["c", "a"]}}])
+    qset = tmp_path / "set.json"
+    question = {"id": "q1", "question": "?", "split": "dev", "kind": "passage", "gold": {}}
+    qset.write_text(json.dumps({"questions": [question]}), encoding="utf-8")
+    v2 = _jsonl(tmp_path / "v2.jsonl", [_graded("q1", "a", 1)])
+    m4 = _jsonl(tmp_path / "v2_m4.jsonl", [_graded("q1", "c", 2)])
+    audit = _jsonl(tmp_path / "v2_audit2.jsonl", [])
+    base = ["--run", str(run), "--set", str(qset), "--audit", str(audit), "--no-ledger"]
+    base += ["--earlier-audit", str(audit), "--recheck", str(audit)]
+    return run, base, v2, m4
+
+
+def test_never_overwrites_results_scored_on_other_labels(tmp_path, monkeypatch, capsys):
+    from eval import score
+
+    monkeypatch.setattr(score, "_git", _clean_git)
+    run, base, v2, m4 = _scoring_inputs(tmp_path)
+    legacy = {"inputs": {"qrels_sha256": "x", "audit_sha256": "y"}}  # M5a's published format
+    (run / "summary.json").write_text(json.dumps(legacy), encoding="utf-8")
+    assert score.main([*base, "--qrels", str(v2), "--qrels", str(m4)]) == 2
+    assert json.loads((run / "summary.json").read_text(encoding="utf-8")) == legacy
+    assert not (run / "metrics.jsonl").exists()
+    assert "scored on other label files" in capsys.readouterr().out
+
+    out = ["--out", str(tmp_path / "out")]
+    assert score.main([*base, *out, "--qrels", str(v2), "--qrels", str(m4)]) == 0
+    assert score.main([*base, *out, "--qrels", str(v2), "--qrels", str(m4)]) == 0  # same labels
+    assert score.main([*base, *out, "--qrels", str(v2)]) == 2
+
+
+def test_a_legacy_record_may_be_rescored_only_on_the_default_labels(tmp_path):
+    from eval.score import out_conflict
+
+    (tmp_path / "summary.json").write_text(json.dumps({"inputs": {}}), encoding="utf-8")
+    assert out_conflict(tmp_path, {"v2.jsonl": "h"}, default_labels=True) is None
+    assert out_conflict(tmp_path, {"v2.jsonl": "h"}, default_labels=False)
+    assert out_conflict(tmp_path / "empty", {"v2.jsonl": "h"}, default_labels=False) is None
