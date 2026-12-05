@@ -3,7 +3,7 @@ backend/core/embedder.py
 
 Serving-time query embedder: BAAI/bge-base-en-v1.5 on ONNX Runtime, no torch.
 
-The corpus is embedded offline by data_pipeline/embed.py with sentence-transformers
+The corpus is embedded offline by data_pipeline/corpus/embed.py with sentence-transformers
 (torch, GPU). Queries are embedded here with the SAME model, exported to ONNX by
 BAAI themselves (full precision; fastembed's stock copy of this model is a
 quantized export). The steps mirror sentence-transformers' config for this model:

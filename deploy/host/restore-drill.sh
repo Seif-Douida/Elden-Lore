@@ -80,7 +80,9 @@ SNAP="$(rclone lsf "$REMOTE/corpus/" --include '*.snapshot' | sort | tail -n 1)"
 [[ -n "$SNAP" ]] || die "no corpus snapshot found under $REMOTE/corpus/"
 Q_START=$(date +%s)
 rclone copy "$REMOTE/corpus/$SNAP" /backups/drill/ --quiet
-if "$(dirname "$0")/restore-corpus.sh" "$WORK/$SNAP" --collection "$DRILL_COLLECTION" --force \
+# restore-corpus.sh refuses an existing name: drop a copy an interrupted drill left behind.
+curl -sS -X DELETE "$QDRANT_URL/collections/$DRILL_COLLECTION" > /dev/null 2>&1 || true
+if "$(dirname "$0")/restore-corpus.sh" "$WORK/$SNAP" --collection "$DRILL_COLLECTION" \
   > "$WORK/restore-corpus.log" 2>&1; then
   ok "corpus $SNAP restored and verified in $(($(date +%s) - Q_START))s"
 else

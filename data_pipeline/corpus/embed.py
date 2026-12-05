@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from corpus.build import read_jsonl, write_json
+from corpus.build import write_json
 
 EMBED_MODEL = "BAAI/bge-base-en-v1.5"
 # The server's pinned revision (backend/core/embedder.py); a test keeps the two equal.
@@ -131,8 +131,9 @@ def embed_build(
     out.mkdir(parents=True, exist_ok=True)
     (out / "meta.json").unlink(missing_ok=True)
 
-    chunks_path = build_dir / "chunks.jsonl"
-    chunks = read_jsonl(chunks_path)
+    # Parse and hash the same bytes: a chunks.jsonl rewritten mid-run then fails load's sha check.
+    raw = (build_dir / "chunks.jsonl").read_bytes()
+    chunks = [json.loads(line) for line in raw.decode("utf-8").splitlines() if line.strip()]
     keys = [text_key(c["text"]) for c in chunks]
     found = cache.get_many(keys)
 
@@ -163,7 +164,7 @@ def embed_build(
         "revision": EMBED_REVISION,
         "vector_dim": VECTOR_DIM,
         "count": len(chunks),
-        "chunks_sha256": hashlib.sha256(chunks_path.read_bytes()).hexdigest(),
+        "chunks_sha256": hashlib.sha256(raw).hexdigest(),
         "build_id": build_dir.name,
         "encoded": len(pending),
         "checks": checks,

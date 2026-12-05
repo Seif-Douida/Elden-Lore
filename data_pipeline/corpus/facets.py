@@ -94,7 +94,8 @@ def lead_text(page: PageRecord, chars: int = DLC_LEAD_CHARS) -> str:
 def dlc_flags(pages: list[PageRecord], hub_members: set[str]) -> dict[str, bool]:
     flags: dict[str, bool] = {}
     for page in pages:
-        if page.url in hub_members or any(c in DLC_REGION_CRUMBS for c in page.breadcrumb):
+        linked = page.url in hub_members or any(a in hub_members for a in page.aliases)
+        if linked or any(c in DLC_REGION_CRUMBS for c in page.breadcrumb):
             flags[page.url] = True
         else:
             lead = lead_text(page).lower()

@@ -313,8 +313,7 @@ class _Walker:
     def heading(self, el: Tag) -> None:
         text = clean_heading(line_of(el), self.title)
         if self.tab_caption is not None:
-            self.tab_caption = text
-            return
+            self.tab_caption = text  # captions this tab's tables; the heading still opens a section
         if not text:
             return
         level = HEADING_LEVELS[el.name]

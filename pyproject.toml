@@ -42,10 +42,11 @@ dev = [
     "pytest-asyncio>=0.25",
     "ipykernel>=6.29",           # notebook support for exploration
 ]
-# Offline data pipeline (scrape → chunk → embed on the GPU → upload) and the
-# embedder parity check. Installed by default locally (see [tool.uv]).
-# No imports anywhere yet: langchain, langchain-community, langchain-qdrant,
-# youtube-transcript-api, yt-dlp (candidates for removal).
+# Offline corpus build (cached HTML → parse → chunk → embed on the GPU → load) and
+# the embedder parity check. Installed by default locally (see [tool.uv]).
+# No imports anywhere: tenacity, tqdm (used by the retired scraper), langchain,
+# langchain-community, langchain-qdrant, youtube-transcript-api, yt-dlp (candidates
+# for removal).
 pipeline = [
     "torch>=2.5",                # CUDA build on Win/Linux via [tool.uv.sources] below
     "sentence-transformers>=3.4",
@@ -83,8 +84,8 @@ torch = [
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-# First-party roots for import sorting: backend/ (core, api), data_pipeline/ (flat
-# modules), and the repo root (tests).
+# First-party roots for import sorting: backend/ (core, api), data_pipeline/ (the
+# `corpus` package), and the repo root (tests).
 src = ["backend", "data_pipeline", "."]
 
 [tool.ruff.lint]
@@ -93,7 +94,7 @@ select = ["E", "F", "I", "UP"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
-# backend/ holds the `core` + `api` packages; data_pipeline/ uses flat imports (`common`).
+# backend/ holds the `core` + `api` packages; data_pipeline/ holds the `corpus` package.
 pythonpath = ["backend", "data_pipeline"]
 markers = [
     "integration: needs a running Qdrant (deselected by default; run with `-m integration`)",

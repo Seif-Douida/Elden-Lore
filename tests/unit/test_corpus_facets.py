@@ -86,6 +86,22 @@ def test_hub_member_is_dlc_without_keyword():
     assert flags[url("Star-Lined Sword")] is True and flags[url("Moonveil")] is False
 
 
+def test_hub_link_to_an_alias_marks_the_canonical_page_dlc():
+    # the hub links "Metyr, Mother of Fingers"; the page's canonical URL drops the comma
+    hub = page(
+        "Shadow of the Erdtree",
+        url=sorted(DLC_HUB_URLS)[0],
+        sections=[Section(["Bosses"], [link_list("Metyr, Mother of Fingers")])],
+    )
+    metyr = page(
+        "Metyr Mother of Fingers",
+        aliases=[url("Metyr, Mother of Fingers")],
+        sections=[Section([], [para("A boss.")])],
+    )
+    pages = [hub, metyr]
+    assert dlc_flags(pages, dlc_hub_members(pages))[metyr.url] is True
+
+
 def test_hub_sections_that_link_base_game_pages_do_not_count():
     # The real hub's "How to access ..." tables link Radahn's and Mohg's base-game pages, and its
     # "Expansion > Trailer!" list links the category hubs.

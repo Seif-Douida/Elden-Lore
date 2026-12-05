@@ -108,7 +108,7 @@ def load_torch_model():
     from sentence_transformers import SentenceTransformer
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    model = SentenceTransformer(EMBED_MODEL_ID, device=device)  # as data_pipeline/embed.py
+    model = SentenceTransformer(EMBED_MODEL_ID, device=device)  # as the retired embed.py did
     info = {
         "torch": torch.__version__,
         "sentence_transformers": sentence_transformers.__version__,

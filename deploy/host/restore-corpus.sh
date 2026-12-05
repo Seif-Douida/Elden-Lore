@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# deploy/host/restore-corpus.sh — load a Qdrant snapshot of the corpus.
+# deploy/host/restore-corpus.sh — load a Qdrant snapshot of the corpus into a NEW collection.
 #
-#   restore-corpus.sh <snapshot-file> [--collection NAME] [--force]
+#   restore-corpus.sh <snapshot-file> [--collection NAME]
 #
-# Checks the file against deploy/corpus.json (sha256), refuses to overwrite a
-# non-empty collection unless --force, uploads it to the host-only Qdrant port,
-# then verifies points / vector size against the manifest and that a stored
-# vector finds itself as its own nearest neighbour.
+# Checks the file against deploy/corpus.json (sha256), refuses a name that is already a
+# collection or an alias (a corpus is never overwritten: restore into a new name, then
+# switch-corpus.sh), uploads it to the host-only Qdrant port, then verifies points / vector
+# size against the manifest and that a stored vector finds itself as its own nearest
+# neighbour. NAME defaults to corpus.json's "collection".
 
 set -euo pipefail
 # shellcheck source=deploy/host/lib.sh
@@ -14,16 +15,11 @@ source "$(dirname "$0")/lib.sh"
 
 SNAPSHOT=""
 COLLECTION=""
-FORCE=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --collection)
       COLLECTION="$2"
       shift 2
-      ;;
-    --force)
-      FORCE=1
-      shift
       ;;
     -*) die "unknown option $1" ;;
     *)
@@ -32,7 +28,7 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
-[[ -n "$SNAPSHOT" ]] || die "usage: $0 <snapshot-file> [--collection NAME] [--force]"
+[[ -n "$SNAPSHOT" ]] || die "usage: $0 <snapshot-file> [--collection NAME]"
 require_cmd curl sha256sum
 [[ -n "$PY" ]] || die "python3 is required"
 [[ -f "$SNAPSHOT" ]] || die "no such file: $SNAPSHOT"
@@ -43,6 +39,7 @@ COLLECTION="${COLLECTION:-$(json_get collection < "$MANIFEST")}"
 EXPECTED_POINTS="$(json_get points < "$MANIFEST")"
 EXPECTED_DIM="$(json_get vector_size < "$MANIFEST")"
 EXPECTED_SHA="$(json_get snapshot.sha256 < "$MANIFEST")"
+[[ "$COLLECTION" =~ ^[a-z0-9_]+$ ]] || die "collection name must be lowercase letters, digits and underscores: '$COLLECTION'"
 
 # 1) Integrity.
 ACTUAL_SHA="$(sha256sum "$SNAPSHOT" | cut -d' ' -f1)"
@@ -51,13 +48,18 @@ if [[ -n "$EXPECTED_SHA" && "$ACTUAL_SHA" != "$EXPECTED_SHA" ]]; then
 fi
 ok "snapshot sha256 ${ACTUAL_SHA:0:12}… $([[ -n "$EXPECTED_SHA" ]] && echo matches the manifest || echo '(manifest has none)')"
 
-# 2) Qdrant up, target collection safe to replace.
+# 2) Qdrant up; the name is new (neither a collection nor an alias).
 curl -fsS --max-time 5 "$QDRANT_URL/healthz" > /dev/null || die "Qdrant not reachable at $QDRANT_URL"
-EXISTING="$(curl -sS --max-time 10 "$QDRANT_URL/collections/$COLLECTION" | json_get result.points_count || true)"
-if [[ -n "$EXISTING" && "$EXISTING" != "0" && "$FORCE" != 1 ]]; then
-  die "collection '$COLLECTION' already has $EXISTING points; pass --force to replace it"
-fi
-ok "target collection '$COLLECTION' (existing points: ${EXISTING:-none})"
+EXISTS="$(curl -fsS --max-time 10 "$QDRANT_URL/collections/$COLLECTION/exists" | json_get result.exists)" \
+  || die "could not ask Qdrant whether '$COLLECTION' exists"
+[[ "$EXISTS" == "False" ]] || die "collection '$COLLECTION' exists: restore into a new name"
+ALIASES="$(curl -fsS --max-time 10 "$QDRANT_URL/aliases")" || die "could not list the aliases"
+IS_ALIAS="$("$PY" -c '
+import json, sys
+names = [a["alias_name"] for a in json.load(sys.stdin)["result"]["aliases"]]
+print(sys.argv[1] in names)' "$COLLECTION" <<< "$ALIASES")"
+[[ "$IS_ALIAS" == "False" ]] || die "'$COLLECTION' is an alias: restore into a new name"
+ok "target collection '$COLLECTION' is new"
 
 # 3) Upload (Qdrant restores it as this collection).
 START=$(date +%s)

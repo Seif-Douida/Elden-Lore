@@ -8,7 +8,7 @@ import json
 import numpy as np
 import pytest
 
-from corpus import build, embed
+from corpus import build, embed, load
 from corpus.chunk import Chunk
 
 WIKI = "https://eldenring.wiki.fextralife.com"
@@ -133,6 +133,23 @@ def test_meta_records_the_chunks_sha256(make_build, cache):
     assert np.load(emb / "ids.npy").tolist() == [embed.point_id(r["chunk_id"]) for r in rows]
     payloads = build.read_jsonl(emb / "payloads.jsonl")
     assert [p["raw_text"] for p in payloads] == ["A katana.", "Hold it."]
+
+
+def test_chunks_rewritten_during_embedding_are_refused_at_load(make_build, cache):
+    # meta must hash the bytes that were embedded, not the file as it is when embedding ends
+    rows = [chunk("Moonveil", "A katana."), chunk("Malenia", "A boss.")]
+    out = make_build(rows)
+    embedded = hashlib.sha256((out / "chunks.jsonl").read_bytes()).hexdigest()
+    encoder = FakeEncoder()
+
+    def encode_then_rebuild(texts):
+        build.write_jsonl(out / "chunks.jsonl", [chunk("Ranni", "A witch.")] * 2)
+        return encoder(texts)
+
+    meta = embed.embed_build(out, encode_then_rebuild, cache)
+    assert meta["chunks_sha256"] == embedded
+    with pytest.raises(load.LoadRefused, match="changed after embedding"):
+        load.read_build(out)
 
 
 def test_bad_vectors_make_meta_not_ok(make_build, cache):

@@ -113,18 +113,26 @@ def test_repeated_heading_opens_a_new_numbered_section():
 # ── tabs and upgrade tables ───────────────────────────────────────────────────
 
 
-def test_tab_headings_label_tables_instead_of_opening_sections():
+def test_tab_headings_open_sections_and_label_their_tables():
+    # Walkthroughs and hubs keep whole sections in tabs (maintainer's call 2026-12-04):
+    # a tab's heading opens a section like any heading and still captions that tab's tables.
     body = (
-        "<h3>Locations</h3><p>x</p>"
+        "<h2>Walkthrough</h2><p>x</p>"
         + tabs(
             ("Moonveil Table A", "<p>tab text</p>" + one_row_table("a")),
             ("Moonveil Table B", one_row_table("b")),
         )
-        + "<h3>After</h3><p>y</p>"
+        + "<h2>After</h2><p>y</p>"
     )
     page = parse(body)
-    assert paths(page) == [[], ["Locations"], ["After"]]
-    assert texts(page.sections[1].blocks) == ["x", "tab text", "a", "b"]
+    assert paths(page) == [
+        [],
+        ["Walkthrough"],
+        ["Walkthrough", "Table A"],
+        ["Walkthrough", "Table B"],
+        ["After"],
+    ]
+    assert [texts(s.blocks) for s in page.sections[1:]] == [["x"], ["tab text", "a"], ["b"], ["y"]]
     assert [t.caption for t in tables(page)] == ["Table A", "Table B"]
 
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 import pytest
@@ -131,14 +131,12 @@ def test_moonveil_has_its_standard_rows_plus_zero_to_ten(chunks):
 
 
 def test_longsword_keeps_the_max_and_standard_tables_only(chunks):
-    upgrades = [
-        c for c in _page(chunks, "Longsword") if c["section_heading"] == "Upgrades in Elden Ring"
-    ]
-    assert {c["raw_text"].split("\n", 1)[0] for c in upgrades} == {
-        "Max Upgrades",
-        "standard Upgrades",
-    }
-    rows = _first_cells(_lines(upgrades, "Upgrades in Elden Ring"))
+    # each kept upgrade tab is a section of its own (tab headings open sections: final review)
+    kept = ["Max Upgrades", "standard Upgrades"]
+    upgrades = [c for c in _page(chunks, "Longsword") if "Upgrades" in c["section_heading"]]
+    assert {c["section_heading"] for c in upgrades} == set(kept)
+    assert {c["raw_text"].split("\n", 1)[0] for c in upgrades} == set(kept)  # the caption line
+    rows = [r for section in kept for r in _first_cells(_lines(upgrades, section))]
     max_rows = "Std Hvy Keen Qua Fire Flame Lit Sac Mag Col Poi Blood Occ".split()
     assert [r for r in rows if r.endswith("+25") and "Standard" not in r] == [
         f"Longsword: {a}+25" for a in max_rows
@@ -272,3 +270,21 @@ def test_walkthrough_page_is_a_walkthrough(chunks):
     rows = _page(chunks, "Walkthrough")
     assert {c["doc_type"] for c in rows} == {"walkthrough"}
     assert len(rows) > 100
+
+
+def test_tabbed_walkthrough_steps_are_sections_in_page_order(chunks):
+    # Both walkthroughs keep their steps in tab widgets: each tab heading opens a section
+    # (final review of M4a: before the fix 412 of 416 chunks sat in one section).
+    base = _step_order(_page(chunks, "Walkthrough"), "100% Walkthrough Guide")
+    assert base[:4] == [
+        "The Chapel of Anticipation",
+        "Tutorial - Stranded Graveyard",
+        "Entering Limgrave",
+        "Limgrave - Church of Elleh",
+    ]
+    assert len(base) >= 30  # its legacy-dungeon tabs are top-level sections of their own
+    dlc = _step_order(_page(chunks, "Shadow of the Erdtree Walkthrough"), "100% Guide")
+    assert dlc.index("How to Enter the Shadow Realm") < dlc.index("Clearing Belurat Gaol")
+    for title in ("Walkthrough", "Shadow of the Erdtree Walkthrough"):
+        sizes = Counter(c["section_heading"] for c in _page(chunks, title))
+        assert max(sizes.values()) <= 20, title
