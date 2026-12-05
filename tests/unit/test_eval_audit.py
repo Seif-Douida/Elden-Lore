@@ -209,3 +209,56 @@ def test_merged_labels_take_the_maintainers_grade():
     b = next(r for r in out if r["unit"] == "b")
     assert (b["grade"], b["source"], b["grader_grade"]) == (0, "maintainer", 1)
     assert next(r for r in out if r["unit"] == "a")["source"] == "grader"
+
+
+# ── a second corpus (M4): spot audit of new units only ───────────────────────
+
+
+def test_sample_only_new_units():
+    rows = qrels(30, 30, 30)  # units u0..u89, a third of each grade
+    grades = {(r["qid"], r["unit"]): r["grade"] for r in rows}
+    old = {f"u{i}" for i in range(0, 90, 2)}  # every even unit was in the old corpus
+    picked = sample(rows, n=12, seed=1, old_units=old)
+    assert not {u for _, u in picked} & old
+    assert Counter(grades[p] for p in picked) == {0: 4, 1: 4, 2: 4}
+
+
+def test_cli_screen_shows_the_instructions():
+    from eval.grade import INSTRUCTIONS
+
+    text = render({"id": "q", "question": "What does she drop?"}, UNITS[UID], 1, 60)
+    assert INSTRUCTIONS in text
+
+
+def test_only_new_units_reads_the_old_payloads(tmp_path, monkeypatch, capsys):
+    from eval import audit
+
+    def payloads(name, texts):
+        rows = [
+            {"url": f"https://w/{i}", "section_heading": "S", "raw_text": t, "title": "T"}
+            for i, t in enumerate(texts)
+        ]
+        path = tmp_path / name
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        return path, build_units(rows)
+
+    old, _ = payloads("old.jsonl", ["kept text", "dropped text"])
+    new, units = payloads("new.jsonl", ["kept text", "brand new text"])
+    labels = tmp_path / "v2_m4.jsonl"
+    labels.write_text(
+        "".join(
+            json.dumps(label("q1", units.unit_of(f"https://w/{i}", "S"), 1)) + "\n" for i in (0, 1)
+        ),
+        encoding="utf-8",
+    )
+    qset = tmp_path / "set.json"
+    qset.write_text(
+        json.dumps({"questions": [{"id": "q1", "question": "Where?"}]}), encoding="utf-8"
+    )
+    monkeypatch.setattr("builtins.input", lambda _prompt="": "q")
+    argv = ["--qrels", str(labels), "--payloads", str(new), "--set", str(qset), "--n", "5"]
+    argv += ["--only-new-units", str(old), "--out", str(tmp_path / "audit.jsonl")]
+    argv += ["--exclude", str(tmp_path / "no_earlier_round.jsonl")]
+    assert audit.main(argv) == 0
+    out = capsys.readouterr().out
+    assert "==== 1 / 1 " in out and "brand new text" in out and "kept text" not in out

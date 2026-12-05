@@ -9,6 +9,10 @@ into every summary and ledger row. No LLM and no Qdrant: lists are already saved
   uv run python -m eval.score --run eval/runs/<ts>_<label>
       → metrics.jsonl, summary.json, report.md in the run dir + a row in
         eval/retrieval_ledger.jsonl
+
+A second corpus (M4, preregistration-v4.md) is scored on every label file, merged in order
+(--qrels and --audit repeat; the first --audit is rule G's round, later ones are spot audits).
+--out writes elsewhere, so re-scoring the M5a baseline leaves its published files as they are.
 """
 
 from __future__ import annotations
@@ -32,7 +36,11 @@ from eval.ir_metrics import (
 
 EVAL_DIR = Path(__file__).resolve().parent
 PREREG_REL = "backend/eval/preregistration-v2.md"
-PREREG_FILES = (PREREG_REL, "backend/eval/preregistration-v3.md")  # v3: changes after G failed
+PREREG_FILES = (
+    PREREG_REL,
+    "backend/eval/preregistration-v3.md",  # v3: changes after G failed
+    "backend/eval/preregistration-v4.md",  # v4: the M4 corpus under rule C
+)
 LEDGER = EVAL_DIR / "retrieval_ledger.jsonl"
 KS = (5, 8)
 METRICS = {
@@ -71,9 +79,63 @@ def preregistration_commit(git=_git, rel: str = PREREG_REL) -> str:
     return git("log", "-1", "--format=%H", "--", rel).strip()
 
 
-def preregistration_commits(git=_git, files: tuple[str, ...] = PREREG_FILES) -> dict[str, str]:
+def preregistration_commits(git=None, files: tuple[str, ...] = PREREG_FILES) -> dict[str, str]:
     """file name → the commit it was read from; every file must be committed and unmodified."""
+    git = git or _git
     return {f.rsplit("/", 1)[-1]: preregistration_commit(git, f) for f in files}
+
+
+def scoring_code(git=None) -> dict:
+    """The commit the scoring code ran from, and whether backend/eval differed from it."""
+    git = git or _git
+    return {
+        "sha": git("rev-parse", "HEAD"),
+        "dirty": bool(git("status", "--porcelain", "--", "backend/eval").strip()),
+    }
+
+
+def label_file_hashes(paths) -> dict[str, str | None]:
+    """Repo-relative path → sha256 as git stores it (None if the file is missing)."""
+    from eval.sections import committed_sha256, repo_relative
+
+    return {repo_relative(p): committed_sha256(p) for p in paths}
+
+
+def load_labels(qrels_paths, audit_paths) -> tuple[list[dict], list[dict], list[dict]]:
+    """(grader rows, maintainer answers, final labels): every qrels file in order, then the
+    maintainer's answers of every audit file in order (a later answer replaces an earlier one)."""
+    from eval.audit import merged
+    from eval.grade import read_jsonl
+
+    qrels_rows = [r for p in qrels_paths for r in read_jsonl(Path(p))]
+    audit_rows = [r for p in audit_paths for r in read_jsonl(Path(p))]
+    return qrels_rows, audit_rows, merged(qrels_rows, audit_rows)
+
+
+def grades_of(labels: list[dict]) -> dict[str, dict[str, int]]:
+    """qid → unit → grade; a later label for the same pair wins."""
+    grades: dict[str, dict[str, int]] = {}
+    for r in labels:
+        grades.setdefault(r["qid"], {})[r["unit"]] = r["grade"]
+    return grades
+
+
+def score_rows(lists_rows: list[dict], questions: dict[str, dict], grades: dict) -> list[dict]:
+    """One metrics row per question of a lists run."""
+    rows = []
+    for lr in lists_rows:
+        q = questions[lr["qid"]]
+        rows.append(
+            {
+                "qid": q["id"],
+                "split": q["split"],
+                "kind": q["kind"],
+                "tags": q.get("tags", []),
+                "intent": (q.get("gold") or {}).get("intent"),
+                "metrics": score_question(lr["lists"], grades.get(q["id"], {})),
+            }
+        )
+    return rows
 
 
 def with_g(report: dict) -> dict:
@@ -257,6 +319,18 @@ def render_report(s: dict) -> str:
             )
     else:
         out.append("Audit not run: results are unvalidated.")
+    for a in s.get("spot_audits") or []:
+        if a.get("n"):
+            out.append(
+                f"Spot audit `{a['file']}`: kappa {a['kappa']:.2f} "
+                f"[{a['kappa_lo']:.2f}, {a['kappa_hi']:.2f}] on {a['n']} units (reported; no rule)."
+            )
+    for c in s.get("self_consistency") or []:
+        if c.get("n"):
+            out.append(
+                f"Self-consistency `{c['file']}`: quadratic kappa {c['kappa']:.2f} "
+                f"(exact agreement {c['exact']:.2f}) on {c['n']} re-graded labels."
+            )
     for e in s.get("grader_earlier") or []:
         if e.get("n"):
             out.append(
@@ -328,24 +402,42 @@ def render_report(s: dict) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    from eval.audit import AUDIT, EARLIER_AUDITS, agreement, merged
+    from eval.audit import AUDIT, EARLIER_AUDITS, agreement
     from eval.grade import QRELS, RECHECK, read_jsonl, self_consistency
     from eval.questionset import SET_V2, load_set
     from eval.record import REPO_ROOT, _write_json
     from eval.routing import read_records, router_layer
-    from eval.sections import committed_sha256
+    from eval.sections import committed_sha256, repo_relative
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("--run", type=Path, required=True, help="run dir with lists.jsonl")
     ap.add_argument("--set", type=Path, default=SET_V2)
-    ap.add_argument("--qrels", type=Path, default=QRELS)
-    ap.add_argument("--audit", type=Path, default=AUDIT)
+    ap.add_argument(
+        "--qrels",
+        type=Path,
+        action="append",
+        help=f"grader labels, repeatable, merged in order (default {QRELS.name})",
+    )
+    ap.add_argument(
+        "--audit",
+        type=Path,
+        action="append",
+        help=f"maintainer's answers, repeatable, applied in order; the first is rule G's round "
+        f"(default {AUDIT.name})",
+    )
     ap.add_argument(
         "--earlier-audit",
         type=Path,
         action="append",
         help="answer file of an earlier, superseded round, reported only (default: round 1)",
     )
+    ap.add_argument(
+        "--recheck",
+        type=Path,
+        action="append",
+        help=f"grader's re-grades, for self-consistency, repeatable (default {RECHECK.name})",
+    )
+    ap.add_argument("--out", type=Path, help="write the results here (default: the run dir)")
     ap.add_argument("--no-ledger", action="store_true")
     args = ap.parse_args(argv)
     sys.stdout.reconfigure(errors="replace")  # Windows consoles can't print every char
@@ -356,40 +448,39 @@ def main(argv: list[str] | None = None) -> int:
         print(f"refusing to score: {e}")
         return 2
 
+    qrels_paths = args.qrels or [QRELS]
+    audit_paths = args.audit or [AUDIT]
+    earlier_paths = args.earlier_audit or list(EARLIER_AUDITS)
+    recheck_paths = args.recheck or [RECHECK]
+    out_dir = args.out or args.run
+
     manifest = json.loads((args.run / "manifest.json").read_text(encoding="utf-8"))
     questions = {q["id"]: q for q in load_set(args.set)["questions"]}
-    qrels_rows = read_jsonl(args.qrels)
-    audit_rows = read_jsonl(args.audit)
-    labels = merged(qrels_rows, audit_rows)
-    grades: dict[str, dict[str, int]] = {}
-    for r in labels:
-        grades.setdefault(r["qid"], {})[r["unit"]] = r["grade"]
-
-    rows = []
-    for lr in read_jsonl(args.run / "lists.jsonl"):
-        q = questions[lr["qid"]]
-        rows.append(
-            {
-                "qid": q["id"],
-                "split": q["split"],
-                "kind": q["kind"],
-                "tags": q.get("tags", []),
-                "metrics": score_question(lr["lists"], grades.get(q["id"], {})),
-            }
-        )
+    qrels_rows, audit_rows, labels = load_labels(qrels_paths, audit_paths)
+    rows = score_rows(read_jsonl(args.run / "lists.jsonl"), questions, grades_of(labels))
 
     summary = summarise(rows)
     summary["prereg_commit"] = prereg = prereg_commits["preregistration-v2.md"]
     summary["prereg_commits"] = prereg_commits
     summary["run"] = args.run.name
-    grader = with_g(agreement(qrels_rows, audit_rows)) if audit_rows else {"n": 0}
+    rule_g_round = read_jsonl(audit_paths[0])
+    grader = with_g(agreement(qrels_rows, rule_g_round)) if rule_g_round else {"n": 0}
     summary["grader"] = grader
-    summary["grader_earlier"] = [
-        {"file": p.name, **with_g(agreement(qrels_rows, read_jsonl(p)))}
-        for p in (args.earlier_audit or EARLIER_AUDITS)
+    summary["spot_audits"] = [
+        {"file": p.name, **agreement(qrels_rows, read_jsonl(p))}
+        for p in audit_paths[1:]
         if read_jsonl(p)
     ]
-    summary["self_consistency"] = self_consistency(qrels_rows, read_jsonl(RECHECK))
+    summary["grader_earlier"] = [
+        {"file": p.name, **with_g(agreement(qrels_rows, read_jsonl(p)))}
+        for p in earlier_paths
+        if read_jsonl(p)
+    ]
+    summary["self_consistency"] = [
+        {"file": p.name, **self_consistency(qrels_rows, read_jsonl(p))}
+        for p in recheck_paths
+        if read_jsonl(p)
+    ]
     routing_path = Path(manifest["routing"]["path"])
     if not routing_path.is_absolute():
         routing_path = REPO_ROOT / routing_path
@@ -397,22 +488,26 @@ def main(argv: list[str] | None = None) -> int:
         summary["router"] = router_layer(read_records(routing_path), list(questions.values()))
     summary["inputs"] = {
         "set_sha256": committed_sha256(args.set),
-        "qrels_sha256": committed_sha256(args.qrels),
-        "audit_sha256": committed_sha256(args.audit),
         "lists_sha256": committed_sha256(args.run / "lists.jsonl"),
+        "label_files": label_file_hashes(
+            [*qrels_paths, *audit_paths, *earlier_paths, *recheck_paths]
+        ),
+        "scoring_code": scoring_code(),
         "labels": len(labels),
         "maintainer_labels": sum(1 for r in labels if r["source"] == "maintainer"),
     }
 
-    with (args.run / "metrics.jsonl").open("w", encoding="utf-8") as f:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    with (out_dir / "metrics.jsonl").open("w", encoding="utf-8") as f:
         for r in rows:
             f.write(json.dumps(r) + "\n")
-    _write_json(args.run / "summary.json", summary)
-    (args.run / "report.md").write_text(render_report(summary), encoding="utf-8")
+    _write_json(out_dir / "summary.json", summary)
+    (out_dir / "report.md").write_text(render_report(summary), encoding="utf-8")
     if not args.no_ledger:
         dev = summary["slices"].get("dev|passage", {})
         ledger_row = {
             "run": args.run.name,
+            "out": repo_relative(out_dir),
             "scored_at": datetime.now(UTC).isoformat(timespec="seconds"),
             "git_sha": (manifest.get("system", {}).get("git") or {}).get("sha"),
             "prereg_commit": prereg,
@@ -426,7 +521,7 @@ def main(argv: list[str] | None = None) -> int:
         with LEDGER.open("a", encoding="utf-8") as f:
             f.write(json.dumps(ledger_row) + "\n")
     print(render_report(summary))
-    print(f"→ {args.run}  (repo {REPO_ROOT.name})")
+    print(f"→ {out_dir}  (repo {REPO_ROOT.name})")
     return 0
 
 

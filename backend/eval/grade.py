@@ -12,6 +12,13 @@ and text (capped at 6,000 characters). It never sees which setup found a passage
   uv run python -m eval.grade --lists eval/runs/<run>/lists.jsonl --trial 10 --out <scratch>
   uv run python -m eval.grade --lists eval/runs/<run>/lists.jsonl          # → eval/qrels/v2.jsonl
   uv run python -m eval.grade --lists eval/runs/<run>/lists.jsonl --recheck  # 10% re-graded
+
+A second corpus (M4) grades only its new pairs into a new file, then re-grades 10% of them
+(<new> = the new build's embeddings/payloads.jsonl; each command is one line):
+  uv run python -m eval.grade --lists <run>/lists.jsonl --payloads <new>
+      --known eval/qrels/v2.jsonl --out eval/qrels/v2_m4.jsonl
+  uv run python -m eval.grade --lists <run>/lists.jsonl --payloads <new>
+      --recheck --qrels eval/qrels/v2_m4.jsonl --out eval/qrels/v2_m4_recheck.jsonl
 """
 
 from __future__ import annotations
@@ -67,6 +74,12 @@ def pool(rows: list[dict]) -> dict[str, list[str]]:
                 if u is not None and u not in seen:
                     seen.append(u)
     return out
+
+
+def drop_known(pools: dict[str, list[str]], known: set[tuple[str, str]]):
+    """(pools without the (qid, unit) pairs already labelled elsewhere, how many were dropped)."""
+    out = {qid: [u for u in units if (qid, u) not in known] for qid, units in pools.items()}
+    return out, sum(len(pools[q]) - len(out[q]) for q in pools)
 
 
 def batches(pools: dict[str, list[str]], size: int = BATCH_SIZE, seed: int = SEED):
@@ -303,6 +316,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--pace", type=float, default=4.5, help="seconds between calls")
     ap.add_argument("--trial", type=int, metavar="N", help="grade only the first N questions")
     ap.add_argument("--recheck", action="store_true", help="re-grade a seeded 10%% of labels")
+    ap.add_argument("--qrels", type=Path, default=QRELS, help="labels to re-grade (--recheck)")
+    ap.add_argument(
+        "--known",
+        type=Path,
+        action="append",
+        default=[],
+        help="labels file whose (question, unit) pairs are not graded again (repeatable)",
+    )
     args = ap.parse_args(argv)
     sys.stdout.reconfigure(errors="replace")  # Windows consoles can't print every char
 
@@ -310,7 +331,7 @@ def main(argv: list[str] | None = None) -> int:
     units, _ = load_units(args.payloads)
     rows = read_jsonl(args.lists)
     if args.recheck:
-        first = read_jsonl(QRELS)
+        first = read_jsonl(args.qrels)
         batch_list = batches(recheck_sample(first), seed=SEED + 1)
         out = args.out or RECHECK
     else:
@@ -318,8 +339,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.trial:
             keep = [r["qid"] for r in rows][: args.trial]
             pools = {q: pools[q] for q in keep}
+        known = {(r["qid"], r["unit"]) for p in args.known for r in read_jsonl(p)}
+        pools, n_known = drop_known(pools, known)
         batch_list = batches(pools)
         out = args.out or QRELS
+        print(f"{n_known} known pairs skipped")
         print(f"{sum(len(v) for v in pools.values())} units in {len(batch_list)} batches")
     stats = run_grading(
         questions,
@@ -333,7 +357,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(json.dumps(stats))
     if args.recheck:
-        print(json.dumps(self_consistency(read_jsonl(QRELS), read_jsonl(out))))
+        print(json.dumps(self_consistency(read_jsonl(args.qrels), read_jsonl(out))))
     return 0
 
 

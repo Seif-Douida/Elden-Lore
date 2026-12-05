@@ -9,6 +9,9 @@ word for word and never the grader's grade or reason.
   cd backend
   uv run --with streamlit==1.68.0 streamlit run eval/audit_app.py
   # append `-- --out <scratch>.jsonl` to try it without touching the real answers
+  # M4 spot audit (new units only): append `-- --qrels eval/qrels/v2_m4.jsonl
+  #   --payloads <new payloads> --only-new-units <old payloads> --n 60
+  #   --out eval/qrels/v2_m4_audit.jsonl`
 
 Keys: 0 / 1 / 2 grade, S skip, B back, N next unanswered. Streamlit is not a project
 dependency: it stays out of uv.lock, so the evaluation's manifests stay clean. Settings
@@ -59,6 +62,7 @@ def _args() -> argparse.Namespace:
     ap.add_argument("--set", type=Path, default=SET_V2)
     ap.add_argument("--payloads", type=Path, default=DEFAULT_PAYLOADS)
     ap.add_argument("--exclude", type=Path, action="append")
+    ap.add_argument("--only-new-units", type=Path, metavar="OLD_PAYLOADS")
     return ap.parse_known_args(sys.argv[1:])[0]
 
 
@@ -102,8 +106,12 @@ def main() -> None:
     st.set_page_config(page_title="Grader audit", layout="centered")
 
     if "audit_items" not in st.session_state:  # drawn once per session, like the terminal tool
+        old_units = _units(str(args.only_new_units)) if args.only_new_units else frozenset()
         st.session_state["audit_items"] = sample(
-            read_jsonl(args.qrels), n=args.n, exclude=audited(args.exclude or EARLIER_AUDITS)
+            read_jsonl(args.qrels),
+            n=args.n,
+            exclude=audited(args.exclude or EARLIER_AUDITS),
+            old_units=old_units,
         )
     items: list = st.session_state["audit_items"]
     actions = last_actions(read_jsonl(args.out))
