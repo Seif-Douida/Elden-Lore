@@ -1,0 +1,66 @@
+{
+ "kind": "retrieval-v2",
+ "label": "m4",
+ "created": "2026-12-05T14:28:15+00:00",
+ "question_set": {
+  "path": "backend/eval/sets/v2.json",
+  "sha256": "c85eab8d1c1eff709849a7226ee06bafdb0b6fb9a717b8f181eb206693d97fa4",
+  "n": 139
+ },
+ "routing": {
+  "path": "backend/eval/routing/20261203-1603/decisions.jsonl",
+  "sha256": "06b51f9f2430077ccef8b0524ab21249edf89df9f43bcc4b80e32742e352d3b6",
+  "repeat": 1
+ },
+ "units": {
+  "payloads": "data_pipeline/data/builds/m4_20261204b/embeddings/payloads.jsonl",
+  "payloads_sha256": "116d2ee83503bb9d121cc88a61257b0735b226a478a0859dc57741c346edb09d",
+  "chunks": 41827,
+  "sections": 33175,
+  "units": 27868
+ },
+ "depth": 20,
+ "reranker": {
+  "model": "cross-encoder/ms-marco-MiniLM-L-6-v2",
+  "revision": "c5ee24cb16019beea0893ab7796b1df96625c6b8"
+ },
+ "system": {
+  "git": {
+   "sha": "b548f68991909dcc905838fc67978e4ff7f44bb4",
+   "branch": "feat/m4b-corpus-eval",
+   "system_dirty": true,
+   "dirty_paths": [
+    "ackend/core/data/gazetteer.json"
+   ]
+  },
+  "corpus": {
+   "collection": "elden_ring_m4_20261204b",
+   "points": 41827,
+   "published_snapshot_sha256": "818cba92328f9e5af430e54447e2c385e4383637a8eb839a7c990c81d9122f45"
+  },
+  "embedder": {
+   "model": "BAAI/bge-base-en-v1.5",
+   "revision": "a5beb1e3e68b9ab74eb54cfd186867f64f240e1a"
+  },
+  "llm": {
+   "tiers": [
+    "gen:gemini-3.5-flash-lite",
+    "gen:gemini-3.1-flash-lite",
+    "gen:gemini-2.5-flash-lite",
+    "gen:gemini-2.5-flash",
+    "gen:gemma-4-26b-a4b-it",
+    "gen:gemma-4-31b-it",
+    "router:gemini-3.5-flash-lite",
+    "router:gemini-3.1-flash-lite",
+    "router:gemini-2.5-flash-lite",
+    "router:gemma-4-26b-a4b-it",
+    "router:gemma-4-31b-it",
+    "call2:gemini-decision-1"
+   ]
+  },
+  "machine": {
+   "platform": "Windows-10-10.0.19045-SP0",
+   "python": "3.12.12"
+  }
+ }
+}

@@ -10,8 +10,16 @@ and text (capped at 6,000 characters). It never sees which setup found a passage
 
   cd backend
   uv run python -m eval.grade --lists eval/runs/<run>/lists.jsonl --trial 10 --out <scratch>
-  uv run python -m eval.grade --lists eval/runs/<run>/lists.jsonl          # → eval/qrels/v2.jsonl
-  uv run python -m eval.grade --lists eval/runs/<run>/lists.jsonl --recheck  # 10% re-graded
+
+--out is required: M5a graded into eval/qrels/v2.jsonl and re-graded into v2_recheck.jsonl, and
+both are frozen (preregistration-v4.md), so no command may append to them by default.
+
+A second corpus (M4) grades only its new pairs into a new file, then re-grades 10% of them
+(<new> = the new build's embeddings/payloads.jsonl; each command is one line):
+  uv run python -m eval.grade --lists <run>/lists.jsonl --payloads <new>
+      --known eval/qrels/v2.jsonl --out eval/qrels/v2_m4.jsonl
+  uv run python -m eval.grade --lists <run>/lists.jsonl --payloads <new>
+      --recheck --qrels eval/qrels/v2_m4.jsonl --out eval/qrels/v2_m4_recheck.jsonl
 """
 
 from __future__ import annotations
@@ -67,6 +75,12 @@ def pool(rows: list[dict]) -> dict[str, list[str]]:
                 if u is not None and u not in seen:
                     seen.append(u)
     return out
+
+
+def drop_known(pools: dict[str, list[str]], known: set[tuple[str, str]]):
+    """(pools without the (qid, unit) pairs already labelled elsewhere, how many were dropped)."""
+    out = {qid: [u for u in units if (qid, u) not in known] for qid, units in pools.items()}
+    return out, sum(len(pools[q]) - len(out[q]) for q in pools)
 
 
 def batches(pools: dict[str, list[str]], size: int = BATCH_SIZE, seed: int = SEED):
@@ -297,12 +311,25 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--lists", type=Path, required=True)
     ap.add_argument("--set", type=Path, default=SET_V2)
     ap.add_argument("--payloads", type=Path, default=DEFAULT_PAYLOADS)
-    ap.add_argument("--out", type=Path, help=f"default {QRELS} ({RECHECK} with --recheck)")
+    ap.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help=f"labels file to append to; never {QRELS.name} or {RECHECK.name} (frozen by v4)",
+    )
     ap.add_argument("--model", default=GRADER_MODEL)
     ap.add_argument("--thinking", default="low", help="thinking_level (minimal/low/medium/high)")
     ap.add_argument("--pace", type=float, default=4.5, help="seconds between calls")
     ap.add_argument("--trial", type=int, metavar="N", help="grade only the first N questions")
     ap.add_argument("--recheck", action="store_true", help="re-grade a seeded 10%% of labels")
+    ap.add_argument("--qrels", type=Path, default=QRELS, help="labels to re-grade (--recheck)")
+    ap.add_argument(
+        "--known",
+        type=Path,
+        action="append",
+        default=[],
+        help="labels file whose (question, unit) pairs are not graded again (repeatable)",
+    )
     args = ap.parse_args(argv)
     sys.stdout.reconfigure(errors="replace")  # Windows consoles can't print every char
 
@@ -310,16 +337,19 @@ def main(argv: list[str] | None = None) -> int:
     units, _ = load_units(args.payloads)
     rows = read_jsonl(args.lists)
     if args.recheck:
-        first = read_jsonl(QRELS)
+        first = read_jsonl(args.qrels)
         batch_list = batches(recheck_sample(first), seed=SEED + 1)
-        out = args.out or RECHECK
+        out = args.out
     else:
         pools = pool(rows)
         if args.trial:
             keep = [r["qid"] for r in rows][: args.trial]
             pools = {q: pools[q] for q in keep}
+        known = {(r["qid"], r["unit"]) for p in args.known for r in read_jsonl(p)}
+        pools, n_known = drop_known(pools, known)
         batch_list = batches(pools)
-        out = args.out or QRELS
+        out = args.out
+        print(f"{n_known} known pairs skipped")
         print(f"{sum(len(v) for v in pools.values())} units in {len(batch_list)} batches")
     stats = run_grading(
         questions,
@@ -333,7 +363,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(json.dumps(stats))
     if args.recheck:
-        print(json.dumps(self_consistency(read_jsonl(QRELS), read_jsonl(out))))
+        print(json.dumps(self_consistency(read_jsonl(args.qrels), read_jsonl(out))))
     return 0
 
 

@@ -466,7 +466,9 @@ class Retriever:
         any_boost = (
             intent and (boost_section or boost_breadcrumb or boost_chunktype)
         ) or diversity_penalty
-        limit = fetch_k if any_boost else k
+        # Every call fetches fetch_k (M5a F1): the duplicate cut below would otherwise
+        # leave a no-boost call with fewer than k chunks.
+        limit = max(fetch_k, k)
 
         result = self._client.query_points(
             collection_name=self._collection,

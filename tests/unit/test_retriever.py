@@ -130,11 +130,16 @@ def test_query_gets_the_bge_instruction_prefix_and_uses_the_injected_collection(
     assert client.query_calls[0]["collection_name"] == "test_coll"
 
 
-def test_limit_is_k_without_boosts_and_fetch_k_with_them():
-    r, _, client = make_retriever([(0.8, payload("A"))])
-    r.retrieve("q", k=5)
+def test_every_call_fetches_fetch_k_then_cuts_to_k():
+    # M5a F1: a call without boosts fetched only k, so after the duplicate cut the eval's
+    # vector/filters arms ranked fewer than k chunks. Every call now fetches fetch_k.
+    points = [(0.90 - i / 100, payload(f"P{i}", raw_text=f"text {i}")) for i in range(8)]
+    points.insert(1, (0.895, payload("Copy", raw_text="text 0")))
+    r, _, client = make_retriever(points)
+    plain = r.retrieve("q", k=5)
     r.retrieve("q", k=5, intent="drops", boost_section=True, fetch_k=40)
-    assert [c["limit"] for c in client.query_calls] == [5, 40]
+    assert [c["limit"] for c in client.query_calls] == [40, 40]
+    assert [c.title for c in plain] == ["P0", "P1", "P2", "P3", "P4"]
 
 
 def test_subject_boost_lifts_the_entitys_own_page_above_a_mere_mention():

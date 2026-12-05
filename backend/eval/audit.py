@@ -17,6 +17,11 @@ eval/qrels/v2_audit2.jsonl; G and the final labels use round 2 only.
   uv run python -m eval.audit --report   # agreement only (round 2)
   uv run python -m eval.audit --report --out eval/qrels/v2_audit.jsonl   # round 1
   uv run python -m eval.audit --report --also eval/qrels/v2_audit.jsonl  # both rounds (300)
+
+A second corpus (M4): a spot audit of units that exist only in the new corpus
+(<new>/<old> = the two corpora's payloads.jsonl; one line):
+  uv run python -m eval.audit --qrels eval/qrels/v2_m4.jsonl --payloads <new>
+      --only-new-units <old> --n 60 --out eval/qrels/v2_m4_audit.jsonl
 """
 
 from __future__ import annotations
@@ -25,11 +30,11 @@ import argparse
 import json
 import random
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Container
 from datetime import UTC, datetime
 from pathlib import Path
 
-from eval.grade import QRELS, TEXT_CAP, read_jsonl
+from eval.grade import INSTRUCTIONS, QRELS, TEXT_CAP, read_jsonl
 from eval.ir_metrics import SEED, kappa_ci
 
 AUDIT = QRELS.with_name("v2_audit2.jsonl")  # round 2 (amendment 1)
@@ -39,15 +44,21 @@ GRADES = (0, 1, 2)
 
 
 def sample(
-    rows: list[dict], n: int = N_AUDIT, seed: int = SEED, exclude: set | frozenset = frozenset()
+    rows: list[dict],
+    n: int = N_AUDIT,
+    seed: int = SEED,
+    exclude: set | frozenset = frozenset(),
+    old_units: Container[str] = frozenset(),
 ) -> list[tuple[str, str]]:
     """(qid, unit) pairs: an equal share of each grader grade where available, the rest
     filled from the others; the result shuffled so the order says nothing about the grade.
-    Pairs in `exclude` (shown in an earlier round) are never drawn."""
+    Pairs in `exclude` (shown in an earlier round) and units in `old_units` (the previous
+    corpus, for a spot audit of new units only) are never drawn."""
     groups: dict[int, list[tuple[str, str]]] = {g: [] for g in GRADES}
     for r in rows:
-        if r.get("source") == "grader" and (r["qid"], r["unit"]) not in exclude:
-            groups[r["grade"]].append((r["qid"], r["unit"]))
+        pair = (r["qid"], r["unit"])
+        if r.get("source") == "grader" and pair not in exclude and r["unit"] not in old_units:
+            groups[r["grade"]].append(pair)
     for g in GRADES:
         groups[g].sort()
         random.Random(f"{seed}|audit|{g}").shuffle(groups[g])
@@ -97,8 +108,8 @@ def render(q: dict, unit, position: int, total: int) -> str:
         "",
         p["text"],
         "",
-        "Grade: 2 = states the answer (or a needed part) | 1 = on topic, answer not in it | "
-        "0 = not useful",
+        INSTRUCTIONS,  # the grader's own instructions, word for word (as in the audit app)
+        "",
         "Keys: 0 / 1 / 2, s skip, b back, q quit (then Enter)",
     ]
     return "\n".join(lines)
@@ -229,6 +240,12 @@ def main(argv: list[str] | None = None) -> int:
         action="append",
         help="answer file of an earlier round (default: round 1)",
     )
+    ap.add_argument(
+        "--only-new-units",
+        type=Path,
+        metavar="OLD_PAYLOADS",
+        help="draw only units absent from this (previous corpus') payloads.jsonl",
+    )
     ap.add_argument("--report", action="store_true", help="print agreement and exit")
     ap.add_argument(
         "--also",
@@ -244,7 +261,9 @@ def main(argv: list[str] | None = None) -> int:
     if not args.report:
         questions = {q["id"]: q for q in load_set(args.set)["questions"]}
         units, _ = load_units(args.payloads)
-        items = sample(rows, n=args.n, exclude=audited(args.exclude or EARLIER_AUDITS))
+        old_units = load_units(args.only_new_units)[0] if args.only_new_units else frozenset()
+        exclude = audited(args.exclude or EARLIER_AUDITS)
+        items = sample(rows, n=args.n, exclude=exclude, old_units=old_units)
         run_audit(
             items,
             lambda item, i, n: render(questions[item[0]], units[item[1]], i, n),

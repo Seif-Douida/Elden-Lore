@@ -1,5 +1,8 @@
 """Scoring (eval/score.py): pre-registration check, per-question metrics, verdicts, report."""
 
+import hashlib
+import json
+
 import pytest
 
 from eval.score import (
@@ -59,6 +62,7 @@ def test_preregistration_commits_name_each_file():
     assert [f.rsplit("/", 1)[-1] for f in PREREG_FILES] == [
         "preregistration-v2.md",
         "preregistration-v3.md",
+        "preregistration-v4.md",
     ]
 
     def git(*args):
@@ -71,6 +75,7 @@ def test_preregistration_commits_name_each_file():
     assert preregistration_commits(git=git) == {
         "preregistration-v2.md": "sha-v2.md",
         "preregistration-v3.md": "sha-v3.md",
+        "preregistration-v4.md": "sha-v4.md",
     }
 
 
@@ -211,3 +216,200 @@ def test_the_report_states_every_verdict():
     text = render_report(s)
     for word in ("H1", "H2", "H3", "pass", "helps", "stands", "0.71"):
         assert word in text
+
+
+# ── a second corpus (M4): several label files, v4, scoring manifest ──────────
+
+
+def _jsonl(path, rows):
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    return path
+
+
+def _graded(qid, unit, grade):
+    return {"qid": qid, "unit": unit, "grade": grade, "source": "grader"}
+
+
+def test_several_qrels_and_audits_merge_in_order(tmp_path):
+    from eval.score import grades_of, load_labels
+
+    v2 = _jsonl(tmp_path / "v2.jsonl", [_graded("q1", "a", 0), _graded("q1", "b", 1)])
+    m4 = _jsonl(tmp_path / "v2_m4.jsonl", [_graded("q1", "c", 2), _graded("q2", "d", 1)])
+    round2 = _jsonl(
+        tmp_path / "v2_audit2.jsonl",
+        [{"qid": "q1", "unit": "a", "grade": 2}, {"qid": "q1", "unit": "b", "grade": 0}],
+    )
+    spot = _jsonl(
+        tmp_path / "v2_m4_audit.jsonl",
+        [{"qid": "q1", "unit": "b", "grade": 1}, {"qid": "q2", "unit": "d", "skip": True}],
+    )
+    qrels_rows, audit_rows, labels = load_labels([v2, m4], [round2, spot])
+    assert (len(qrels_rows), len(audit_rows), len(labels)) == (4, 4, 4)
+    assert grades_of(labels) == {"q1": {"a": 2, "b": 1, "c": 2}, "q2": {"d": 1}}
+
+
+def test_report_shows_self_consistency_kappa():
+    rows = [row(f"d{i}", "dev", "passage", lists(0.1 * i, 0.5, 0.6, 0.4)) for i in range(1, 4)]
+    s = summarise(rows, n_boot=200)
+    s["self_consistency"] = [
+        {"file": "v2_recheck.jsonl", "n": 395, "exact": 0.857, "kappa": 0.7851}
+    ]
+    text = render_report(s)
+    assert (
+        "Self-consistency `v2_recheck.jsonl`: quadratic kappa 0.79 (exact agreement 0.86) "
+        "on 395 re-graded labels" in text
+    )
+
+
+def test_report_shows_a_spot_audit_without_a_rule():
+    rows = [row(f"d{i}", "dev", "passage", lists(0.1 * i, 0.5, 0.6, 0.4)) for i in range(1, 4)]
+    s = summarise(rows, n_boot=200)
+    s["spot_audits"] = [
+        {"file": "v2_m4_audit.jsonl", "n": 60, "kappa": 0.66, "kappa_lo": 0.5, "kappa_hi": 0.79}
+    ]
+    text = render_report(s)
+    assert "Spot audit `v2_m4_audit.jsonl`: kappa 0.66 [0.50, 0.79] on 60 units" in text
+    assert "no rule" in text
+
+
+def test_manifest_records_label_file_hashes_and_scoring_commit(tmp_path):
+    from eval.score import label_file_hashes, scoring_code
+
+    present = tmp_path / "v2.jsonl"
+    present.write_bytes(b'{"x": 1}\r\n')
+    hashes = label_file_hashes([present, tmp_path / "v2_m4_audit.jsonl"])
+    assert hashes == {
+        "v2.jsonl": hashlib.sha256(b'{"x": 1}\n').hexdigest(),
+        "v2_m4_audit.jsonl": None,
+    }
+
+    def git(*args):
+        if args[0] == "rev-parse":
+            return "c0ffee"
+        if args[0] == "status":
+            assert args[-1] == "backend/eval"
+            return " M backend/eval/score.py"
+        raise AssertionError(args)
+
+    assert scoring_code(git) == {"sha": "c0ffee", "dirty": True}
+
+
+def _clean_git(*args):
+    if args[0] == "ls-files":
+        return args[-1]
+    if args[0] in ("log", "rev-parse"):
+        return "c0ffee"
+    return ""
+
+
+def test_refuses_while_v4_is_uncommitted(tmp_path, monkeypatch, capsys):
+    from eval import change, score
+
+    def git(*args):
+        if args[0] == "ls-files" and args[-1].endswith("v4.md"):
+            return ""
+        return _clean_git(*args)
+
+    monkeypatch.setattr(score, "_git", git)
+    assert score.main(["--run", str(tmp_path)]) == 2
+    argv = ["--base", str(tmp_path), "--new", str(tmp_path), "--out", str(tmp_path / "c")]
+    assert change.main(argv) == 2
+    assert capsys.readouterr().out.count("preregistration-v4.md is not committed") == 2
+
+
+def test_scores_into_out_and_records_every_label_file(tmp_path, monkeypatch):
+    from eval import score
+
+    monkeypatch.setattr(score, "_git", _clean_git)
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "manifest.json").write_text(
+        json.dumps({"routing": {"path": str(tmp_path / "no_routing.jsonl")}}), encoding="utf-8"
+    )
+    _jsonl(
+        run / "lists.jsonl",
+        [{"qid": "q1", "lists": {"vector": ["a", "c"], "boost_actual": ["c", "a"]}}],
+    )
+    qset = tmp_path / "set.json"
+    question = {"id": "q1", "question": "?", "split": "dev", "kind": "passage", "gold": {}}
+    qset.write_text(json.dumps({"questions": [question]}), encoding="utf-8")
+    files = {
+        "qrels": [
+            _jsonl(tmp_path / "v2.jsonl", [_graded("q1", "a", 1)]),
+            _jsonl(tmp_path / "v2_m4.jsonl", [_graded("q1", "c", 2)]),
+        ],
+        "audit": [
+            _jsonl(tmp_path / "v2_audit2.jsonl", [{"qid": "q1", "unit": "a", "grade": 0}]),
+            _jsonl(tmp_path / "v2_m4_audit.jsonl", [{"qid": "q1", "unit": "c", "grade": 2}]),
+        ],
+        "earlier-audit": [
+            _jsonl(tmp_path / "v2_audit.jsonl", [{"qid": "q1", "unit": "a", "grade": 1}])
+        ],
+        "recheck": [
+            _jsonl(tmp_path / "v2_recheck.jsonl", [_graded("q1", "a", 1)]),
+            _jsonl(tmp_path / "v2_m4_recheck.jsonl", [_graded("q1", "c", 2)]),
+        ],
+    }
+    argv = ["--run", str(run), "--set", str(qset), "--out", str(tmp_path / "out"), "--no-ledger"]
+    for flag, paths in files.items():
+        for path in paths:
+            argv += [f"--{flag}", str(path)]
+    assert score.main(argv) == 0
+
+    assert not (run / "summary.json").exists()
+    summary = json.loads((tmp_path / "out" / "summary.json").read_text(encoding="utf-8"))
+    assert sorted(summary["inputs"]["label_files"]) == sorted(
+        p.name for paths in files.values() for p in paths
+    )
+    assert summary["inputs"]["scoring_code"] == {"sha": "c0ffee", "dirty": False}
+    assert summary["grader"]["n"] == 1 and summary["spot_audits"][0]["file"] == "v2_m4_audit.jsonl"
+    assert [c["file"] for c in summary["self_consistency"]] == [
+        "v2_recheck.jsonl",
+        "v2_m4_recheck.jsonl",
+    ]
+    assert summary["inputs"]["maintainer_labels"] == 2
+
+
+def _scoring_inputs(tmp_path):
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "manifest.json").write_text(
+        json.dumps({"routing": {"path": str(tmp_path / "no_routing.jsonl")}}), encoding="utf-8"
+    )
+    _jsonl(run / "lists.jsonl", [{"qid": "q1", "lists": {"boost_actual": ["c", "a"]}}])
+    qset = tmp_path / "set.json"
+    question = {"id": "q1", "question": "?", "split": "dev", "kind": "passage", "gold": {}}
+    qset.write_text(json.dumps({"questions": [question]}), encoding="utf-8")
+    v2 = _jsonl(tmp_path / "v2.jsonl", [_graded("q1", "a", 1)])
+    m4 = _jsonl(tmp_path / "v2_m4.jsonl", [_graded("q1", "c", 2)])
+    audit = _jsonl(tmp_path / "v2_audit2.jsonl", [])
+    base = ["--run", str(run), "--set", str(qset), "--audit", str(audit), "--no-ledger"]
+    base += ["--earlier-audit", str(audit), "--recheck", str(audit)]
+    return run, base, v2, m4
+
+
+def test_never_overwrites_results_scored_on_other_labels(tmp_path, monkeypatch, capsys):
+    from eval import score
+
+    monkeypatch.setattr(score, "_git", _clean_git)
+    run, base, v2, m4 = _scoring_inputs(tmp_path)
+    legacy = {"inputs": {"qrels_sha256": "x", "audit_sha256": "y"}}  # M5a's published format
+    (run / "summary.json").write_text(json.dumps(legacy), encoding="utf-8")
+    assert score.main([*base, "--qrels", str(v2), "--qrels", str(m4)]) == 2
+    assert json.loads((run / "summary.json").read_text(encoding="utf-8")) == legacy
+    assert not (run / "metrics.jsonl").exists()
+    assert "scored on other label files" in capsys.readouterr().out
+
+    out = ["--out", str(tmp_path / "out")]
+    assert score.main([*base, *out, "--qrels", str(v2), "--qrels", str(m4)]) == 0
+    assert score.main([*base, *out, "--qrels", str(v2), "--qrels", str(m4)]) == 0  # same labels
+    assert score.main([*base, *out, "--qrels", str(v2)]) == 2
+
+
+def test_a_legacy_record_may_be_rescored_only_on_the_default_labels(tmp_path):
+    from eval.score import out_conflict
+
+    (tmp_path / "summary.json").write_text(json.dumps({"inputs": {}}), encoding="utf-8")
+    assert out_conflict(tmp_path, {"v2.jsonl": "h"}, default_labels=True) is None
+    assert out_conflict(tmp_path, {"v2.jsonl": "h"}, default_labels=False)
+    assert out_conflict(tmp_path / "empty", {"v2.jsonl": "h"}, default_labels=False) is None

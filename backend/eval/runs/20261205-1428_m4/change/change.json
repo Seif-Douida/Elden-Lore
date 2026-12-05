@@ -1,0 +1,135 @@
+{
+ "base": "20261203-1652_baseline",
+ "new": "20261205-1428_m4",
+ "labels": "audited",
+ "scored_at": "2026-12-05T16:28:47+00:00",
+ "prereg_commits": {
+  "preregistration-v2.md": "5b9bae1de124499c7dcbec78db389243853ea69b",
+  "preregistration-v3.md": "6352ae65659614e9c0347df0912361c3afeaa320",
+  "preregistration-v4.md": "b548f68991909dcc905838fc67978e4ff7f44bb4"
+ },
+ "rule_c": {
+  "arm": "boost_actual",
+  "population": "dev|passage",
+  "metrics": {
+   "recall@8": {
+    "base": 0.27368358387781283,
+    "new": 0.2501705001617794,
+    "diff": -0.023513083716033428,
+    "lo": -0.06824239529148797,
+    "hi": 0.02182195874030096,
+    "n": 82
+   },
+   "ndcg@8": {
+    "base": 0.48188807267485667,
+    "new": 0.4895130199774624,
+    "diff": 0.007624947302605748,
+    "lo": -0.025420954881099283,
+    "hi": 0.04177241840064842,
+    "n": 83
+   }
+  },
+  "judged": {
+   "base": 1.0,
+   "new": 1.0
+  },
+  "checks": {
+   "not_worse": true,
+   "no_drop": false,
+   "slice_improves": true,
+   "judged": true
+  },
+  "slice_significant": false,
+  "pass": false,
+  "slices": {
+   "dlc": {
+    "base": 0.45811126221375065,
+    "new": 0.48878379477659806,
+    "diff": 0.030672532562847323,
+    "lo": -0.06976162955825581,
+    "hi": 0.1329199868305282,
+    "n": 18
+   },
+   "intent:dialogue": {
+    "base": 0.36129743815022236,
+    "new": 0.39155767950010373,
+    "diff": 0.030260241349881346,
+    "lo": 0.0,
+    "hi": 0.09078072404964403,
+    "n": 5
+   },
+   "intent:drops": {
+    "base": 0.4155168875568368,
+    "new": 0.27604711121369285,
+    "diff": -0.13946977634314392,
+    "lo": -0.24305821902778244,
+    "hi": -0.05188183799510636,
+    "n": 5
+   },
+   "intent:location": {
+    "base": 0.4500993562140297,
+    "new": 0.43885999198378056,
+    "diff": -0.011239364230249125,
+    "lo": -0.068543584789793,
+    "hi": 0.04738644389759558,
+    "n": 27
+   },
+   "intent:lore": {
+    "base": 0.5795115392659406,
+    "new": 0.6230517628029487,
+    "diff": 0.043540223537008205,
+    "lo": -0.029949070770381888,
+    "hi": 0.12265122051967092,
+    "n": 21
+   },
+   "intent:none": {
+    "base": 0.7066579307173785,
+    "new": 0.483118348943184,
+    "diff": -0.22353958177419447,
+    "lo": -0.26516752341304595,
+    "hi": -0.181911640135343,
+    "n": 2
+   },
+   "intent:quest": {
+    "base": 0.4531468649915546,
+    "new": 0.5844840640377634,
+    "diff": 0.13133719904620886,
+    "lo": 0.07976094480109579,
+    "hi": 0.17713330932847104,
+    "n": 7
+   },
+   "intent:strategy": {
+    "base": 0.46364810658770506,
+    "new": 0.44523251795866836,
+    "diff": -0.01841558862903666,
+    "lo": -0.08725222613873178,
+    "hi": 0.04420201367756232,
+    "n": 10
+   },
+   "intent:summary": {
+    "base": 0.42806474647692744,
+    "new": 0.47471659606650035,
+    "diff": 0.04665184958957292,
+    "lo": -0.07692603423523879,
+    "hi": 0.1694639808784322,
+    "n": 6
+   }
+  },
+  "unpaired": []
+ },
+ "inputs": {
+  "set_sha256": "c85eab8d1c1eff709849a7226ee06bafdb0b6fb9a717b8f181eb206693d97fa4",
+  "base_lists_sha256": "3aa5d7aaa07a0b6dda2d9dc59627a8530f30e78602c26f6d304373fb540e1ff8",
+  "new_lists_sha256": "6ab8bd136ec6d168966b19b2c939f573c4cd3cecb376ad9aaadd6942c4bc8f9e",
+  "label_files": {
+   "backend/eval/qrels/v2.jsonl": "8b3dee805493c58e580ea44b29a53595073e28a6abe4282b1893e5b3f258a505",
+   "backend/eval/qrels/v2_m4.jsonl": "e0d1f6317f7ac25aa6a071bf013a79fea7ee19896e97e7486e53b42b3b4474a8",
+   "backend/eval/qrels/v2_audit2.jsonl": "9b13d72f3d9fc1917c0bf1d5cc0a3685f2ccadddd570b9c1016edc5b10fa1ad6",
+   "backend/eval/qrels/v2_m4_audit.jsonl": "126986b6b3bbaa3263c7c6f5d885fedcd04292276c0ced0b3c0acada76093b7c"
+  },
+  "scoring_code": {
+   "sha": "b548f68991909dcc905838fc67978e4ff7f44bb4",
+   "dirty": true
+  }
+ }
+}

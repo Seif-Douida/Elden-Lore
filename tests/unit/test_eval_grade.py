@@ -275,3 +275,86 @@ def test_an_error_that_is_not_transient_is_raised_without_retrying():
     with pytest.raises(BadRequest):
         _call(lambda p: (_ for _ in ()).throw(BadRequest("bad")), "p", slept.append)
     assert slept == []
+
+
+# ── a second corpus (M4): known pairs, recheck of another labels file ────────
+
+
+def _grading_inputs(tmp_path, texts):
+    """A one-question set, payloads with one section per text, and a lists run that ranks
+    every unit; returns the paths and the unit ids in text order."""
+    payloads = tmp_path / "payloads.jsonl"
+    rows = [
+        {"url": f"https://w/{i}", "section_heading": "S", "raw_text": t, "title": f"T{i}"}
+        for i, t in enumerate(texts)
+    ]
+    payloads.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    units = build_units(rows)
+    ids = [units.unit_of(f"https://w/{i}", "S") for i in range(len(texts))]
+    qset = tmp_path / "set.json"
+    question = {"id": "q1", "question": "Where is it?", "split": "dev", "kind": "passage"}
+    qset.write_text(json.dumps({"questions": [question]}), encoding="utf-8")
+    lists = tmp_path / "lists.jsonl"
+    lists.write_text(json.dumps({"qid": "q1", "lists": {"vector": ids}}) + "\n", encoding="utf-8")
+    return ["--lists", str(lists), "--set", str(qset), "--payloads", str(payloads)], ids
+
+
+def _fake_make_invoke(prompts):
+    def make_invoke(model, thinking):
+        def invoke(prompt):
+            prompts.append(prompt)
+            n = len(re.findall(r"^\[P\d+\]", prompt, re.M))
+            return json.dumps({f"P{i}": {"grade": 2, "reason": "ok"} for i in range(1, n + 1)})
+
+        return invoke
+
+    return make_invoke
+
+
+def test_known_pairs_are_not_graded(tmp_path, monkeypatch, capsys):
+    from eval import grade
+
+    args, ids = _grading_inputs(tmp_path, ["alpha text", "beta text", "gamma text"])
+    known = tmp_path / "v2.jsonl"
+    known.write_text(
+        json.dumps({"qid": "q1", "unit": ids[1], "grade": 0, "source": "grader"}) + "\n",
+        encoding="utf-8",
+    )
+    prompts: list[str] = []
+    monkeypatch.setattr(grade, "make_invoke", _fake_make_invoke(prompts))
+    out = tmp_path / "v2_m4.jsonl"
+    argv = [*args, "--known", str(known), "--out", str(out), "--pace", "0"]
+    assert grade.main(argv) == 0
+    assert sorted(r["unit"] for r in grade.read_jsonl(out)) == sorted([ids[0], ids[2]])
+    assert "beta text" not in "".join(prompts)
+    assert "1 known pairs skipped" in capsys.readouterr().out
+
+
+def test_recheck_regrades_a_share_of_the_labels_file_given(tmp_path, monkeypatch):
+    from eval import grade
+
+    args, ids = _grading_inputs(tmp_path, [f"passage number {i}" for i in range(20)])
+    labels = tmp_path / "v2_m4.jsonl"
+    labels.write_text(
+        "".join(
+            json.dumps({"qid": "q1", "unit": u, "grade": 1, "source": "grader"}) + "\n" for u in ids
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(grade, "make_invoke", _fake_make_invoke([]))
+    out = tmp_path / "v2_m4_recheck.jsonl"
+    argv = [*args, "--recheck", "--qrels", str(labels), "--out", str(out), "--pace", "0"]
+    assert grade.main(argv) == 0
+    again = grade.read_jsonl(out)
+    assert len(again) == 2 and {r["unit"] for r in again} <= set(ids)
+
+
+@pytest.mark.parametrize("extra", [[], ["--recheck"]])
+def test_out_is_required_so_frozen_label_files_are_never_appended(tmp_path, monkeypatch, extra):
+    from eval import grade
+
+    args, _ = _grading_inputs(tmp_path, ["alpha text"])
+    monkeypatch.setattr(grade, "make_invoke", _fake_make_invoke([]))
+    with pytest.raises(SystemExit) as exc:
+        grade.main([*args, *extra, "--pace", "0"])
+    assert exc.value.code == 2
