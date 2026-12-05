@@ -88,6 +88,25 @@ def test_boost_adds_each_matching_signal_once():
     assert c.final_score == pytest.approx(0.70 + SECTION_BOOST + BREADCRUMB_BOOST)
 
 
+def test_section_boost_matches_the_last_heading_of_a_path():
+    # M4 corpora store heading paths; a parent heading alone must not earn the boost.
+    parent_only = make_chunk("Radahn", score=0.70, section_heading="Drops › Notes", breadcrumb=[])
+    last = make_chunk("Radahn", section_heading="Boss Guide › Fight Strategy", breadcrumb=[])
+    plain = make_chunk("Radahn", section_heading="Drops", breadcrumb=[])
+    Retriever._apply_boost([parent_only, plain], "drops", True, True, True, False)
+    Retriever._apply_boost([last], "strategy", True, True, True, False)
+    assert parent_only.boost == 0.0
+    assert plain.boost == pytest.approx(SECTION_BOOST)
+    assert last.boost == pytest.approx(SECTION_BOOST)
+
+
+def test_heading_separator_is_the_corpus_one():
+    from core.retriever import HEADING_SEP
+    from corpus.parse import SECTION_SEP
+
+    assert HEADING_SEP == SECTION_SEP
+
+
 def test_chunktype_boost_for_dialogue_intent():
     c = make_chunk(
         "Alexander", chunk_type="dialogue", section_heading="Dialogue", breadcrumb=["NPCs"]

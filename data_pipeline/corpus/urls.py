@@ -7,12 +7,12 @@ from urllib.parse import unquote, urlparse
 BASE_URL = "https://eldenring.wiki.fextralife.com"
 WIKI_HOST = "eldenring.wiki.fextralife.com"
 
-# Moved verbatim from the old common.py (the crawler's deny-list).
+# Moved from the old common.py (the crawler's deny-list). M4c admits the front page,
+# /Elden+Ring+Wiki: the old crawl kept it under /Elden+Ring.
 SKIP_PATHS: frozenset[str] = frozenset(
     {
         "/Interactive+Map",
         "/Maps",
-        "/Elden+Ring+Wiki",
         "/Patch+Notes",
         "/Controls",
         "/Multiplayer+Coop+and+Online",
@@ -76,7 +76,7 @@ def to_absolute(href: str) -> str | None:
 
 
 def is_wiki_page(url: str) -> bool:
-    """True if this is an Elden Ring wiki content URL (moved verbatim)."""
+    """True if this is an Elden Ring wiki content URL (moved from common.py; front page in M4c)."""
     if not url:
         return False
     parsed = urlparse(url)
@@ -85,7 +85,7 @@ def is_wiki_page(url: str) -> bool:
     if parsed.netloc in SKIP_DOMAINS:
         return False
     path = parsed.path.rstrip("/")
-    if not path or path == "/Elden+Ring+Wiki":
+    if not path:
         return False
     if path in SKIP_PATHS:
         return False

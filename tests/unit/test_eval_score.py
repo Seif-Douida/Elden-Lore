@@ -63,6 +63,7 @@ def test_preregistration_commits_name_each_file():
         "preregistration-v2.md",
         "preregistration-v3.md",
         "preregistration-v4.md",
+        "preregistration-v5.md",
     ]
 
     def git(*args):
@@ -76,6 +77,7 @@ def test_preregistration_commits_name_each_file():
         "preregistration-v2.md": "sha-v2.md",
         "preregistration-v3.md": "sha-v3.md",
         "preregistration-v4.md": "sha-v4.md",
+        "preregistration-v5.md": "sha-v5.md",
     }
 
 
@@ -338,9 +340,9 @@ def test_scores_into_out_and_records_every_label_file(tmp_path, monkeypatch):
             _jsonl(tmp_path / "v2.jsonl", [_graded("q1", "a", 1)]),
             _jsonl(tmp_path / "v2_m4.jsonl", [_graded("q1", "c", 2)]),
         ],
-        "audit": [
-            _jsonl(tmp_path / "v2_audit2.jsonl", [{"qid": "q1", "unit": "a", "grade": 0}]),
-            _jsonl(tmp_path / "v2_m4_audit.jsonl", [{"qid": "q1", "unit": "c", "grade": 2}]),
+        "audit": [_jsonl(tmp_path / "v2_audit2.jsonl", [{"qid": "q1", "unit": "a", "grade": 0}])],
+        "spot-audit": [
+            _jsonl(tmp_path / "v2_m4_audit.jsonl", [{"qid": "q1", "unit": "c", "grade": 2}])
         ],
         "earlier-audit": [
             _jsonl(tmp_path / "v2_audit.jsonl", [{"qid": "q1", "unit": "a", "grade": 1}])
@@ -413,3 +415,60 @@ def test_a_legacy_record_may_be_rescored_only_on_the_default_labels(tmp_path):
     assert out_conflict(tmp_path, {"v2.jsonl": "h"}, default_labels=True) is None
     assert out_conflict(tmp_path, {"v2.jsonl": "h"}, default_labels=False)
     assert out_conflict(tmp_path / "empty", {"v2.jsonl": "h"}, default_labels=False) is None
+
+
+def test_scoring_code_ignores_untracked_result_files():
+    from eval.score import scoring_code
+
+    def git(*args):
+        if args[0] == "rev-parse":
+            return "c0ffee"
+        assert args[0] == "status"
+        return "" if "--untracked-files=no" in args else "?? backend/eval/runs/x/lists.jsonl"
+
+    assert scoring_code(git)["dirty"] is False
+
+
+def test_scoring_code_counts_a_modified_tracked_file():
+    from eval.score import scoring_code
+
+    def git(*args):
+        return "c0ffee" if args[0] == "rev-parse" else " M backend/eval/score.py"
+
+    assert scoring_code(git)["dirty"] is True
+
+
+def _q1_ndcg(out_dir):
+    rows = [json.loads(line) for line in (out_dir / "metrics.jsonl").open(encoding="utf-8")]
+    return next(r for r in rows if r["qid"] == "q1")["metrics"]["boost_actual"]["ndcg@8"]
+
+
+def test_spot_audits_come_from_their_own_flag(tmp_path, monkeypatch):
+    from eval import score
+
+    monkeypatch.setattr(score, "_git", _clean_git)
+    run, base, v2, m4 = _scoring_inputs(tmp_path)
+    labels = ["--qrels", str(v2), "--qrels", str(m4)]
+    assert score.main([*base, *labels, "--out", str(tmp_path / "plain")]) == 0
+    assert _q1_ndcg(tmp_path / "plain") == pytest.approx(1.0)  # c (grade 2) ranks first
+
+    spot = _jsonl(tmp_path / "v2_m4_audit.jsonl", [{"qid": "q1", "unit": "c", "grade": 0}])
+    out = tmp_path / "spot"
+    assert score.main([*base, *labels, "--spot-audit", str(spot), "--out", str(out)]) == 0
+    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    assert summary["spot_audits"][0]["file"] == "v2_m4_audit.jsonl"
+    assert "v2_m4_audit.jsonl" in summary["inputs"]["label_files"]
+    assert _q1_ndcg(out) < 1.0
+
+
+def test_a_second_audit_is_refused(tmp_path, monkeypatch, capsys):
+    from eval import score
+
+    monkeypatch.setattr(score, "_git", _clean_git)
+    run, base, v2, m4 = _scoring_inputs(tmp_path)
+    spot = _jsonl(tmp_path / "v2_m4_audit.jsonl", [{"qid": "q1", "unit": "c", "grade": 0}])
+    out = tmp_path / "out"
+    argv = [*base, "--qrels", str(v2), "--audit", str(spot), "--out", str(out)]
+    assert score.main(argv) == 2
+    assert "--spot-audit" in capsys.readouterr().out
+    assert not (out / "metrics.jsonl").exists()

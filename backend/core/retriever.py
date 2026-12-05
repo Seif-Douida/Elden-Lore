@@ -77,6 +77,8 @@ BREADCRUMB_BOOST = 0.03  # chunk's breadcrumb/category matches the query intent
 CHUNKTYPE_BOOST = 0.05  # chunk_type matches the intent (e.g. dialogue)
 DIVERSITY_PENALTY = 0.04  # per extra chunk from the same page beyond the 2nd
 SUBJECT_BOOST = 0.06  # chunk's page IS about a focus entity (vs merely mentions it)
+# M4 corpora store heading paths ("Boss Guide › Fight Strategy"); the section boost reads the last.
+HEADING_SEP = " › "
 
 # Scaling grades are stored as keywords; a ">= C" query can't range-compare a
 # keyword, so we expand a threshold into the set of qualifying grades for MatchAny
@@ -420,7 +422,7 @@ class Retriever:
         for c in candidates:
             b = 0.0
             if profile:
-                sec = c.section_heading.lower()
+                sec = c.section_heading.rsplit(HEADING_SEP, 1)[-1].lower()
                 crumb = " / ".join(c.breadcrumb).lower()
                 if boost_section and any(s in sec for s in profile["sections"]):
                     b += SECTION_BOOST
