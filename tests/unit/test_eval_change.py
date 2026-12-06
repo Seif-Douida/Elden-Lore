@@ -1,20 +1,22 @@
 """Rule C (eval/change.py): a corpus change against the M5a baseline, on one label set."""
 
+import copy
 import json
 
 import pytest
 
-from eval.change import rule_c
+from eval.change import comparable, rule_c
+from eval.change import test_gate as gate  # aliased: pytest would collect test_*
 
 BASE = {f"q{i}": (0.5, 0.40 + i / 100) for i in range(20)}  # qid → (recall@8, ndcg@8)
 
 
-def rows(values, judged=1.0, dlc=(), intents=None):
-    """Metrics rows of dev passage questions for the boost_actual arm."""
+def rows(values, judged=1.0, dlc=(), intents=None, split="dev"):
+    """Metrics rows of passage questions (dev by default) for the boost_actual arm."""
     return [
         {
             "qid": qid,
-            "split": "dev",
+            "split": split,
             "kind": "passage",
             "tags": ["dlc"] if qid in dlc else [],
             "intent": (intents or {}).get(qid, "lore"),
@@ -108,35 +110,64 @@ def test_grader_only_ignores_audits(tmp_path):
     assert label_grades([qrels], [audit], grader_only=True) == {"q1": {"a": 0}}
 
 
-def test_cli_scores_both_runs_on_one_label_set(tmp_path, monkeypatch):
-    from eval import change, score
+MANIFEST = {
+    "routing": {"path": "backend/eval/routing/r/decisions.jsonl", "sha256": "r1", "repeat": 1},
+    "depth": 20,
+    "question_set": {"path": "backend/eval/sets/v2.json", "sha256": "s1", "n": 4},
+}
 
-    def git(*args):
-        if args[0] == "ls-files":
-            return args[-1]
-        return "c0ffee" if args[0] in ("log", "rev-parse") else ""
 
-    monkeypatch.setattr(score, "_git", git)
+def _clean_git(*args):
+    if args[0] == "ls-files":
+        return args[-1]
+    return "c0ffee" if args[0] in ("log", "rev-parse") else ""
+
+
+def _cli_args(tmp_path, splits=("dev",) * 4, manifests=(MANIFEST, MANIFEST), new_test=None):
+    """Two runs (base ranks old, good; new ranks good, new, or `new_test` on `test`
+    questions when given) and their argv up to --out."""
     questions = [
-        {"id": f"q{i}", "question": "?", "split": "dev", "kind": "passage", "gold": {}}
-        for i in range(4)
+        {"id": f"q{i}", "question": "?", "split": split, "kind": "passage", "gold": {}}
+        for i, split in enumerate(splits)
     ]
     qset = tmp_path / "set.json"
     qset.write_text(json.dumps({"questions": questions}), encoding="utf-8")
     base, new = tmp_path / "base", tmp_path / "new"
-    for run, ranked in ((base, ["old", "good"]), (new, ["good", "new"])):
+    for run, ranked, manifest in (
+        (base, ["old", "good"], manifests[0]),
+        (new, ["good", "new"], manifests[1]),
+    ):
         run.mkdir()
-        lines = [{"qid": f"q{i}", "lists": {"boost_actual": ranked}} for i in range(4)]
-        _jsonl(run / "lists.jsonl", lines)
+        _jsonl(
+            run / "lists.jsonl",
+            [
+                {
+                    "qid": q["id"],
+                    "lists": {
+                        "boost_actual": new_test
+                        if run == new and new_test and q["split"] == "test"
+                        else ranked
+                    },
+                }
+                for q in questions
+            ],
+        )
+        (run / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     labels = [
-        {"qid": f"q{i}", "unit": u, "grade": g, "source": "grader"}
-        for i in range(4)
+        {"qid": q["id"], "unit": u, "grade": g, "source": "grader"}
+        for q in questions
         for u, g in (("old", 0), ("good", 2), ("new", 1))
     ]
     qrels = _jsonl(tmp_path / "v2.jsonl", labels)
+    return ["--base", str(base), "--new", str(new), "--set", str(qset), "--qrels", str(qrels)]
+
+
+def test_cli_scores_both_runs_on_one_label_set(tmp_path, monkeypatch):
+    from eval import change, score
+
+    monkeypatch.setattr(score, "_git", _clean_git)
     out = tmp_path / "change"
-    argv = ["--base", str(base), "--new", str(new), "--set", str(qset), "--qrels", str(qrels)]
-    argv += ["--audit", str(tmp_path / "no_audit.jsonl"), "--out", str(out)]
+    argv = _cli_args(tmp_path) + ["--audit", str(tmp_path / "no_audit.jsonl"), "--out", str(out)]
     assert change.main(argv) == 0
 
     result = json.loads((out / "change.json").read_text(encoding="utf-8"))
@@ -146,4 +177,123 @@ def test_cli_scores_both_runs_on_one_label_set(tmp_path, monkeypatch):
     )
     assert result["prereg_commits"]["preregistration-v4.md"] == "c0ffee"
     assert sorted(result["inputs"]["label_files"]) == ["no_audit.jsonl", "v2.jsonl"]
+    assert result["inputs"]["routing"] == MANIFEST["routing"]
+    assert result["inputs"]["depth"] == 20
+    assert "test_gate" not in result and "verdict" not in result
     assert "Rule C" in (out / "change.md").read_text(encoding="utf-8")
+
+
+def test_cli_grader_only_ignores_every_audit_file(tmp_path, monkeypatch):
+    from eval import change, score
+
+    monkeypatch.setattr(score, "_git", _clean_git)
+    audit = _jsonl(
+        tmp_path / "v2_audit2.jsonl",
+        [{"qid": f"q{i}", "unit": "good", "grade": 0} for i in range(4)],
+    )
+    out = tmp_path / "change"
+    argv = _cli_args(tmp_path) + ["--audit", str(audit), "--grader-only", "--out", str(out)]
+    assert change.main(argv) == 0
+
+    result = json.loads((out / "change.json").read_text(encoding="utf-8"))
+    assert result["labels"] == "grader-only"
+    assert "v2_audit2.jsonl" not in result["inputs"]["label_files"]
+    # good keeps grade 2; the audit would have made every base list all zeros
+    assert result["rule_c"]["metrics"]["ndcg@8"]["base"] > 0
+
+
+def test_cli_test_gate_adds_the_v5_verdict(tmp_path, monkeypatch):
+    from eval import change, score
+
+    monkeypatch.setattr(score, "_git", _clean_git)
+    out = tmp_path / "change"
+    argv = _cli_args(tmp_path, splits=("dev", "dev", "test", "test"))
+    assert change.main([*argv, "--test-gate", "--out", str(out)]) == 0
+
+    result = json.loads((out / "change.json").read_text(encoding="utf-8"))
+    assert result["test_gate"]["population"] == "test|passage"
+    assert result["test_gate"]["metrics"]["ndcg@8"]["n"] == 2
+    assert result["verdict"] == {
+        "rule": "v5",
+        "pass": result["rule_c"]["pass"] and result["test_gate"]["pass"],
+    }
+    text = (out / "change.md").read_text(encoding="utf-8")
+    assert "## Test gate (v5)" in text and "**v5: " in text
+
+
+def test_cli_v5_fails_when_only_the_test_gate_fails(tmp_path, monkeypatch):
+    """v5 = rule C AND the test gate: a corpus that helps `dev` but hurts `test` fails."""
+    from eval import change, score
+
+    monkeypatch.setattr(score, "_git", _clean_git)
+    out = tmp_path / "change"
+    argv = _cli_args(tmp_path, splits=("dev", "dev", "test", "test"), new_test=["new", "old"])
+    assert change.main([*argv, "--test-gate", "--out", str(out)]) == 0
+
+    result = json.loads((out / "change.json").read_text(encoding="utf-8"))
+    assert result["rule_c"]["pass"] is True
+    assert result["test_gate"]["pass"] is False
+    assert result["verdict"] == {"rule": "v5", "pass": False}
+    assert "**v5: fail**" in (out / "change.md").read_text(encoding="utf-8")
+
+
+def test_runs_with_different_routing_are_refused(tmp_path, monkeypatch, capsys):
+    from eval import change, score
+
+    assert comparable(MANIFEST, copy.deepcopy(MANIFEST)) is None
+    other = copy.deepcopy(MANIFEST)
+    other["routing"]["sha256"] = "r2"
+    assert "routing" in comparable(MANIFEST, other)
+    assert "depth" in comparable(MANIFEST, {**MANIFEST, "depth": 40})
+    no_set = {k: v for k, v in MANIFEST.items() if k != "question_set"}
+    assert "question_set" in comparable(MANIFEST, no_set)
+    assert "question_set" in comparable(no_set, MANIFEST)
+
+    monkeypatch.setattr(score, "_git", _clean_git)
+    out = tmp_path / "change"
+    argv = _cli_args(tmp_path, manifests=(MANIFEST, other))
+    assert change.main([*argv, "--out", str(out)]) == 2
+    assert "routing" in capsys.readouterr().out
+    assert not out.exists()
+
+
+# ── the v5 test gate ─────────────────────────────────────────────────────────
+
+
+def test_test_gate_passes_when_test_is_not_significantly_worse():
+    res = gate(rows(BASE, split="test"), rows(BASE, split="test"), n_boot=500)
+    assert res["population"] == "test|passage"
+    assert res["checks"] == {"not_worse": True, "judged": True}
+    assert res["pass"] is True
+
+
+def test_test_gate_fails_when_test_is_significantly_worse():
+    new = shifted(lambda i: -0.1, lambda i: -0.1)
+    res = gate(rows(BASE, split="test"), rows(new, split="test"), n_boot=500)
+    assert res["checks"]["not_worse"] is False
+    assert res["pass"] is False
+
+
+def test_test_gate_ignores_dev_questions():
+    worse = shifted(lambda i: -0.1, lambda i: -0.1)
+    base = rows(BASE) + rows({f"t{q}": v for q, v in BASE.items()}, split="test")
+    new = rows(worse) + rows({f"t{q}": v for q, v in BASE.items()}, split="test")
+    res = gate(base, new, n_boot=500)
+    assert res["metrics"]["ndcg@8"]["n"] == 20
+    assert res["pass"] is True
+
+
+def test_low_judged_on_test_fails_the_gate():
+    res = gate(rows(BASE, split="test"), rows(BASE, split="test", judged=0.9), n_boot=500)
+    assert res["checks"]["judged"] is False
+    assert res["pass"] is False
+
+
+def test_test_gate_lists_unpaired_and_none_questions():
+    base = rows(BASE, split="test")
+    new = [r for r in rows(BASE, split="test") if r["qid"] != "q0"]  # q0: base only
+    new[0]["metrics"]["boost_actual"]["recall@8"] = None  # q1: no recall in the new run
+    res = gate(base, new, n_boot=500)
+    assert res["metrics"]["recall@8"]["n"] == 18
+    assert res["metrics"]["ndcg@8"]["n"] == 19
+    assert res["unpaired"] == ["q0"]

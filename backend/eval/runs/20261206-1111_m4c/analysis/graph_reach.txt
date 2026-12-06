@@ -1,0 +1,56 @@
+
+link graph as built
+  passage questions without a routed entity page: 39
+  one-hop neighbourhood (pages): median 78
+  grade-2 sections at boost_actual rank top 8: 315
+    on the entity page          137
+    section links to entity      29
+    page links to entity         23
+    entity page links to it      12
+    farther                      16
+    no entity                    98
+    within one link, of those with a routed entity: 201/217 (93%)
+  grade-2 sections at boost_actual rank 9-20: 155
+    on the entity page           26
+    section links to entity      43
+    page links to entity         12
+    entity page links to it       6
+    farther                       7
+    no entity                    61
+    within one link, of those with a routed entity: 87/94 (93%)
+  grade-2 sections at boost_actual rank not in top 20: 235
+    on the entity page           23
+    section links to entity      47
+    page links to entity         45
+    entity page links to it      10
+    farther                      20
+    no entity                    90
+    within one link, of those with a routed entity: 125/145 (86%)
+
+link graph without the front page
+  passage questions without a routed entity page: 39
+  one-hop neighbourhood (pages): median 78
+  grade-2 sections at boost_actual rank top 8: 315
+    on the entity page          137
+    section links to entity      29
+    page links to entity         23
+    entity page links to it      11
+    farther                      17
+    no entity                    98
+    within one link, of those with a routed entity: 200/217 (92%)
+  grade-2 sections at boost_actual rank 9-20: 155
+    on the entity page           26
+    section links to entity      43
+    page links to entity         12
+    entity page links to it       4
+    farther                       9
+    no entity                    61
+    within one link, of those with a routed entity: 85/94 (90%)
+  grade-2 sections at boost_actual rank not in top 20: 235
+    on the entity page           23
+    section links to entity      47
+    page links to entity         45
+    entity page links to it      10
+    farther                      20
+    no entity                    90
+    within one link, of those with a routed entity: 125/145 (86%)

@@ -101,12 +101,12 @@ pick:     gemini-decision-1 ─▶ the router chain
 
 ### Tests
 
-718 tests run in CI ([`ci.yml`](.github/workflows/ci.yml)) on every push and pull request.
-Counted on 2026-12-05:
+734 tests run in CI ([`ci.yml`](.github/workflows/ci.yml)) on every push and pull request.
+Counted on 2026-12-06:
 
 | Suite | Tests | What it covers |
 |---|---|---|
-| Backend unit | 636 | router guards, entity resolver, retriever filters, LLM fallback chain, API limits and identity, SSE events, eval metrics, the corpus build. No network, GPU, LLM or Qdrant. |
+| Backend unit | 652 | router guards, entity resolver, retriever filters, LLM fallback chain, API limits and identity, SSE events, eval metrics, the corpus build. No network, GPU, LLM or Qdrant. |
 | Backend integration | 25 | retrieval, and loading a corpus build into a new collection behind an alias, against a real Qdrant; the daily budget and retention against a real Postgres |
 | Server without torch | 23 | the API imports without the data-pipeline libraries; ONNX query vectors match committed PyTorch reference vectors |
 | Frontend unit (Vitest) | 18 | the SSE parser, the visitor id, error messages |

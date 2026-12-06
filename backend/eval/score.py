@@ -10,8 +10,15 @@ into every summary and ledger row. No LLM and no Qdrant: lists are already saved
       → metrics.jsonl, summary.json, report.md in the run dir + a row in
         eval/retrieval_ledger.jsonl
 
-A second corpus (M4, preregistration-v4.md) is scored on every label file, merged in order
-(--qrels and --audit repeat; the first --audit is rule G's round, later ones are spot audits).
+A second corpus (M4, preregistration-v4.md) is scored on every label file, merged in order:
+--qrels repeats; --audit is rule G's round, given once; --spot-audit repeats and is applied after
+it. M4c (preregistration-v5.md):
+
+  uv run python -m eval.score --run eval/runs/<ts>_m4c
+      --qrels eval/qrels/v2.jsonl --qrels eval/qrels/v2_m4.jsonl --qrels eval/qrels/v2_m4c.jsonl
+      --audit eval/qrels/v2_audit2.jsonl --spot-audit eval/qrels/v2_m4_audit.jsonl
+      --recheck eval/qrels/v2_m4c_recheck.jsonl     (one command line)
+
 --out writes elsewhere, so re-scoring the M5a baseline leaves its published files as they are.
 Scoring refuses to overwrite a record scored on other label files (pass --out instead).
 """
@@ -41,6 +48,7 @@ PREREG_FILES = (
     PREREG_REL,
     "backend/eval/preregistration-v3.md",  # v3: changes after G failed
     "backend/eval/preregistration-v4.md",  # v4: the M4 corpus under rule C
+    "backend/eval/preregistration-v5.md",  # v5: the M4c corpus, rule C + test gate
 )
 LEDGER = EVAL_DIR / "retrieval_ledger.jsonl"
 KS = (5, 8)
@@ -87,12 +95,11 @@ def preregistration_commits(git=None, files: tuple[str, ...] = PREREG_FILES) -> 
 
 
 def scoring_code(git=None) -> dict:
-    """The commit the scoring code ran from, and whether backend/eval differed from it."""
+    """The commit the scoring code ran from, and whether a tracked file under backend/eval
+    differed from it (untracked run outputs don't count)."""
     git = git or _git
-    return {
-        "sha": git("rev-parse", "HEAD"),
-        "dirty": bool(git("status", "--porcelain", "--", "backend/eval").strip()),
-    }
+    status = git("status", "--porcelain", "--untracked-files=no", "--", "backend/eval")
+    return {"sha": git("rev-parse", "HEAD"), "dirty": bool(status.strip())}
 
 
 def out_conflict(out_dir: Path, label_files: dict, default_labels: bool) -> str | None:
@@ -436,8 +443,13 @@ def main(argv: list[str] | None = None) -> int:
         "--audit",
         type=Path,
         action="append",
-        help=f"maintainer's answers, repeatable, applied in order; the first is rule G's round "
-        f"(default {AUDIT.name})",
+        help=f"rule G's round of the maintainer's answers, given once (default {AUDIT.name})",
+    )
+    ap.add_argument(
+        "--spot-audit",
+        type=Path,
+        action="append",
+        help="a spot audit's answers, repeatable, applied in order after --audit (no rule)",
     )
     ap.add_argument(
         "--earlier-audit",
@@ -455,6 +467,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-ledger", action="store_true")
     args = ap.parse_args(argv)
     sys.stdout.reconfigure(errors="replace")  # Windows consoles can't print every char
+    if args.audit and len(args.audit) > 1:
+        print(
+            "refusing to score: --audit is rule G's round and is given once; "
+            "pass later answer files with --spot-audit"
+        )
+        return 2
 
     try:
         prereg_commits = preregistration_commits()
@@ -463,12 +481,13 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     qrels_paths = args.qrels or [QRELS]
-    audit_paths = args.audit or [AUDIT]
+    audit_paths = [*(args.audit or [AUDIT]), *(args.spot_audit or [])]
     earlier_paths = args.earlier_audit or list(EARLIER_AUDITS)
     recheck_paths = args.recheck or [RECHECK]
     out_dir = args.out or args.run
     label_files = label_file_hashes([*qrels_paths, *audit_paths, *earlier_paths, *recheck_paths])
-    conflict = out_conflict(out_dir, label_files, args.qrels is None and args.audit is None)
+    default_labels = args.qrels is None and args.audit is None and args.spot_audit is None
+    conflict = out_conflict(out_dir, label_files, default_labels)
     if conflict:
         print(f"refusing to score: {conflict}")
         return 2

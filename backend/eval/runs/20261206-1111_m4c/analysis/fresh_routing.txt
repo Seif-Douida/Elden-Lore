@@ -1,0 +1,5 @@
+fresh routing minus routing of record, boost_actual, paired 95% CI
+  dev  ndcg@8    -0.027 [-0.055, -0.001]
+  dev  recall@8  -0.022 [-0.042, -0.004]
+  test ndcg@8    -0.005 [-0.039, +0.026]
+  test recall@8  +0.003 [-0.021, +0.025]

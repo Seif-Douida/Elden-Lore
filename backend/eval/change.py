@@ -10,7 +10,12 @@ Passes when Recall@8 and nDCG@8 are not significantly worse (the paired CI is no
 below 0), no point estimate drops by more than 0.02, the target slice improves (all dev passage
 questions: nDCG@8's point estimate above the baseline's) and judged@8 >= 0.95 in both runs.
 Whether the gain is significant (CI entirely above 0), and the per-intent and DLC slices, are
-reported only. Refuses to run unless every pre-registration file is committed and unmodified.
+reported only. Refuses to run unless every pre-registration file is committed and unmodified,
+and unless both runs used the same routing, depth and question set (their manifest.json).
+
+v5 (preregistration-v5.md, the M4c corpus) adds a test gate (--test-gate): on `test` passage
+questions, neither metric is significantly worse and judged@8 >= 0.95 in both runs. v5 passes
+when rule C and the test gate both pass.
 
   cd backend   # each command is one line
   uv run python -m eval.change --base eval/runs/20261203-1652_baseline --new eval/runs/<run>
@@ -18,11 +23,17 @@ reported only. Refuses to run unless every pre-registration file is committed an
       --audit eval/qrels/v2_audit2.jsonl --audit eval/qrels/v2_m4_audit.jsonl --out <dir>
   # sensitivity check: the same comparison on the grader's labels alone
   uv run python -m eval.change ... --grader-only --out <dir>
+  # v5 (M4c): the labels add v2_m4c, and the test gate decides with rule C
+  uv run python -m eval.change --base eval/runs/20261203-1652_baseline --new eval/runs/<run>
+      --qrels eval/qrels/v2.jsonl --qrels eval/qrels/v2_m4.jsonl --qrels eval/qrels/v2_m4c.jsonl
+      --audit eval/qrels/v2_audit2.jsonl --audit eval/qrels/v2_m4_audit.jsonl --test-gate
+      --out <dir>
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -43,8 +54,28 @@ CHECK_TEXT = {
 }
 
 
-def _dev_passage(rows: list[dict]) -> dict[str, dict]:
-    return {r["qid"]: r for r in rows if r["split"] == "dev" and r["kind"] == "passage"}
+COMPARED = ("routing", "depth", "question_set")
+
+
+def comparable(base: dict, new: dict) -> str | None:
+    """Why two runs' manifests can't be compared under rule C, or None when they can: both
+    must have used the same routing (path, sha256, repeat), depth and question set."""
+    for name, manifest in (("base", base), ("new", new)):
+        missing = [k for k in COMPARED if k not in manifest]
+        if missing:
+            return f"the {name} run's manifest has no {', '.join(missing)}"
+    for key in ("path", "sha256", "repeat"):
+        if base["routing"].get(key) != new["routing"].get(key):
+            return f"the runs used different routing ({key})"
+    if base["depth"] != new["depth"]:
+        return f"the runs listed to different depths ({base['depth']} and {new['depth']})"
+    if base["question_set"].get("sha256") != new["question_set"].get("sha256"):
+        return "the runs used different question sets (question_set sha256)"
+    return None
+
+
+def _passage(rows: list[dict], split: str) -> dict[str, dict]:
+    return {r["qid"]: r for r in rows if r["split"] == split and r["kind"] == "passage"}
 
 
 def _values(rows: dict[str, dict], key: str) -> dict[str, float | None]:
@@ -73,21 +104,29 @@ def _mean_judged(rows: dict[str, dict]) -> float | None:
     return fmean(vals) if vals else None
 
 
+def _not_worse(metrics: dict[str, dict]) -> bool:
+    return all(m["hi"] >= 0 for m in metrics.values())
+
+
+def _judged_ok(judged: dict[str, float | None]) -> bool:
+    return all(v is not None and v >= JUDGED_MIN for v in judged.values())
+
+
 def rule_c(
     base_rows: list[dict], new_rows: list[dict], n_boot: int = 10_000, seed: int = SEED
 ) -> dict:
     """Rule C on two runs' metrics rows (eval.score.score_rows), dev passage questions only."""
-    base, new = _dev_passage(base_rows), _dev_passage(new_rows)
+    base, new = _passage(base_rows, "dev"), _passage(new_rows, "dev")
     metrics = {key: _compare(base, new, key, n_boot, seed) for key in C_METRICS}
     if any(m is None for m in metrics.values()):
         raise ValueError(f"rule C needs dev passage questions scored on {ARM} in both runs")
     judged = {"base": _mean_judged(base), "new": _mean_judged(new)}
     target = metrics[SLICE_METRIC]
     checks = {
-        "not_worse": all(m["hi"] >= 0 for m in metrics.values()),
+        "not_worse": _not_worse(metrics),
         "no_drop": all(m["diff"] >= DROP_MARGIN for m in metrics.values()),
         "slice_improves": target["new"] > target["base"],
-        "judged": all(v is not None and v >= JUDGED_MIN for v in judged.values()),
+        "judged": _judged_ok(judged),
     }
 
     groups: dict[str, set[str]] = {}
@@ -117,6 +156,28 @@ def rule_c(
         "slice_significant": target["lo"] > 0,
         "pass": all(checks.values()),
         "slices": slices,
+        "unpaired": sorted(base.keys() ^ new.keys()),
+    }
+
+
+def test_gate(
+    base_rows: list[dict], new_rows: list[dict], n_boot: int = 10_000, seed: int = SEED
+) -> dict:
+    """v5's test gate: `test` passage questions, same arm, metrics and thresholds as rule C.
+    Passes when neither metric is significantly worse and both runs are judged."""
+    base, new = _passage(base_rows, "test"), _passage(new_rows, "test")
+    metrics = {key: _compare(base, new, key, n_boot, seed) for key in C_METRICS}
+    if any(m is None for m in metrics.values()):
+        raise ValueError(f"the test gate needs test passage questions scored on {ARM} in both runs")
+    judged = {"base": _mean_judged(base), "new": _mean_judged(new)}
+    checks = {"not_worse": _not_worse(metrics), "judged": _judged_ok(judged)}
+    return {
+        "arm": ARM,
+        "population": "test|passage",
+        "metrics": metrics,
+        "judged": judged,
+        "checks": checks,
+        "pass": all(checks.values()),
         "unpaired": sorted(base.keys() ^ new.keys()),
     }
 
@@ -171,6 +232,28 @@ def render_change(result: dict) -> str:
     ]
     if c["unpaired"]:
         out += ["", f"Questions in only one run: {', '.join(c['unpaired'])}"]
+    if "test_gate" in result:
+        g = result["test_gate"]
+        out += [
+            "",
+            "## Test gate (v5)",
+            "",
+            "Population: test passage questions, same routing and arm.",
+            "",
+            "| metric | n | base | new | new − base [95% CI] |",
+            "| --- | --- | --- | --- | --- |",
+        ]
+        out += [_row(name, m) for name, m in g["metrics"].items()]
+        gj = g["judged"]
+        out += ["", f"judged@8: base {fmt(gj['base'])}, new {fmt(gj['new'])}", ""]
+        out += ["| check | result |", "| --- | --- |"]
+        out += [f"| {CHECK_TEXT[k]} | {'pass' if v else 'fail'} |" for k, v in g["checks"].items()]
+        if g["unpaired"]:
+            out += ["", f"Questions in only one run: {', '.join(g['unpaired'])}"]
+        out += [
+            "",
+            f"**v5: {'pass' if result['verdict']['pass'] else 'fail'}** (rule C and the test gate)",
+        ]
     out += [
         "",
         "## Slices (nDCG@8; reported only)",
@@ -183,6 +266,11 @@ def render_change(result: dict) -> str:
 
 
 # ── CLI ──────────────────────────────────────────────────────────────────────
+
+
+def _manifest(run: Path) -> dict:
+    path = run / "manifest.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -200,6 +288,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--qrels", type=Path, action="append", help="repeatable, merged in order")
     ap.add_argument("--audit", type=Path, action="append", help="repeatable, applied in order")
     ap.add_argument("--grader-only", action="store_true", help="ignore every audit file")
+    ap.add_argument("--test-gate", action="store_true", help="add v5's test gate and verdict")
     ap.add_argument("--out", type=Path, required=True, help="writes change.json + change.md")
     args = ap.parse_args(argv)
     sys.stdout.reconfigure(errors="replace")  # Windows consoles can't print every char
@@ -208,6 +297,12 @@ def main(argv: list[str] | None = None) -> int:
         prereg_commits = score.preregistration_commits()
     except score.PreregistrationError as e:
         print(f"refusing to score: {e}")
+        return 2
+
+    manifests = [_manifest(path) for path in (args.base, args.new)]
+    reason = comparable(*manifests)
+    if reason:
+        print(f"refusing to compare: {reason}")
         return 2
 
     qrels_paths = args.qrels or [QRELS]
@@ -231,8 +326,14 @@ def main(argv: list[str] | None = None) -> int:
             "new_lists_sha256": committed_sha256(args.new / "lists.jsonl"),
             "label_files": score.label_file_hashes([*qrels_paths, *audit_paths]),
             "scoring_code": score.scoring_code(),
+            "routing": manifests[0]["routing"],
+            "depth": manifests[0]["depth"],
         },
     }
+    if args.test_gate:
+        result["test_gate"] = test_gate(runs["base"], runs["new"])
+        passed = result["rule_c"]["pass"] and result["test_gate"]["pass"]
+        result["verdict"] = {"rule": "v5", "pass": passed}
     args.out.mkdir(parents=True, exist_ok=True)
     _write_json(args.out / "change.json", result)
     text = render_change(result)

@@ -104,8 +104,21 @@ def test_files_without_canonical_and_denied_pages_are_counted_not_included(cache
 
 
 def test_urls_that_reach_a_denied_page_are_listed(cache, tmp_path):
-    # Today's corpus has the home page under /Elden+Ring; the cached file's canonical is the
-    # deny-listed /Elden+Ring+Wiki, so the build drops it on purpose.
+    # A cached file under an allowed URL whose canonical is deny-listed: the build drops it on
+    # purpose and lists both URLs.
+    denied = f"{WIKI}/Interactive+Map"
+    write_cache(cache, f"{WIKI}/Map+Link", wiki_html("Interactive Map", url=denied))
+    write_cache(cache, wiki_url("Moonveil"), wiki_html("Moonveil"))
+    found = manifest(tmp_path / "d.jsonl", [{"url": f"{WIKI}/Map+Link"}])
+
+    entries, report = build_inventory(cache, found)
+
+    assert [e.url for e in entries] == [wiki_url("Moonveil")]
+    assert report["denied_urls"] == [denied, f"{WIKI}/Map+Link"]
+
+
+def test_the_front_page_is_a_page_under_its_canonical_url(cache, tmp_path):
+    # M4c: the old crawl kept the front page under /Elden+Ring; its canonical is /Elden+Ring+Wiki.
     home = f"{WIKI}/Elden+Ring+Wiki"
     write_cache(cache, f"{WIKI}/Elden+Ring", wiki_html("Elden Ring Wiki", url=home))
     write_cache(cache, wiki_url("Moonveil"), wiki_html("Moonveil"))
@@ -113,8 +126,9 @@ def test_urls_that_reach_a_denied_page_are_listed(cache, tmp_path):
 
     entries, report = build_inventory(cache, found)
 
-    assert [e.url for e in entries] == [wiki_url("Moonveil")]
-    assert report["denied_urls"] == [f"{WIKI}/Elden+Ring", home]
+    assert [e.url for e in entries] == [home, wiki_url("Moonveil")]
+    assert entries[0].aliases == [f"{WIKI}/Elden+Ring"]
+    assert report["denied_urls"] == []
 
 
 def test_canonical_pointing_elsewhere_joins_that_page(cache, tmp_path):

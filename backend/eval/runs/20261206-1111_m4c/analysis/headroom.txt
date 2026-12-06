@@ -1,0 +1,31 @@
+dev passage questions with labels: 83; mean nDCG@8
+  vector                     0.453
+  filters_actual             0.506
+  boost_actual               0.493
+  rerank_actual              0.559
+  best order, boost top 20   0.735
+  best order, 4-arm pool     0.847
+  grade-2 sections in any arm's top 20 (414), by boost_actual rank:
+    top 8           207 (50%)
+    9-20             88 (21%)
+    not in top 20   119 (29%)
+  by gold intent: n | boost | rerank | best boost top 20 | best pool
+    location   27 | 0.445 | 0.512 | 0.687 | 0.812
+    lore       21 | 0.641 | 0.716 | 0.869 | 0.931
+    strategy   10 | 0.431 | 0.540 | 0.722 | 0.824
+    quest       7 | 0.589 | 0.598 | 0.843 | 0.901
+    summary     6 | 0.451 | 0.434 | 0.719 | 0.795
+    drops       5 | 0.276 | 0.427 | 0.681 | 0.824
+    dialogue    5 | 0.392 | 0.399 | 0.399 | 0.752
+    None        2 | 0.483 | 0.621 | 0.694 | 0.817
+test passage questions with labels: 42; mean nDCG@8
+  vector                     0.484
+  filters_actual             0.495
+  boost_actual               0.467
+  rerank_actual              0.569
+  best order, boost top 20   0.745
+  best order, 4-arm pool     0.872
+  grade-2 sections in any arm's top 20 (247), by boost_actual rank:
+    top 8           108 (44%)
+    9-20             67 (27%)
+    not in top 20    72 (29%)

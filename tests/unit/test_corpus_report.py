@@ -163,13 +163,13 @@ def test_invariant_flags_lost_old_page():
     pages = [page("Moonveil", "moonveil")]
     old = [chunk("moonveil"), chunk("Malenia")]
     assert names(check([chunk("Moonveil")], pages, old_chunks=old)) == {"old_pages"}
-    denied = [chunk("moonveil"), {**chunk("x"), "url": f"{WIKI}/Elden+Ring+Wiki"}]
+    denied = [chunk("moonveil"), {**chunk("x"), "url": f"{WIKI}/Interactive+Map"}]
     assert check([chunk("Moonveil")], pages, old_chunks=denied) == []
-    # /Elden+Ring is not deny-listed itself, but its cached file's canonical is (inventory)
-    home = [chunk("moonveil"), {**chunk("x"), "url": f"{WIKI}/Elden+Ring"}]
-    assert names(check([chunk("Moonveil")], pages, old_chunks=home)) == {"old_pages"}
-    reached = [f"{WIKI}/Elden+Ring", f"{WIKI}/Elden+Ring+Wiki"]
-    assert check([chunk("Moonveil")], pages, old_chunks=home, denied_urls=reached) == []
+    # /Map+Link is not deny-listed itself, but its cached file's canonical is (inventory)
+    link = [chunk("moonveil"), {**chunk("x"), "url": f"{WIKI}/Map+Link"}]
+    assert names(check([chunk("Moonveil")], pages, old_chunks=link)) == {"old_pages"}
+    reached = [f"{WIKI}/Map+Link", f"{WIKI}/Interactive+Map"]
+    assert check([chunk("Moonveil")], pages, old_chunks=link, denied_urls=reached) == []
 
 
 def test_invariant_flags_lost_routing_name(tmp_path):
