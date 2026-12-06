@@ -123,8 +123,9 @@ def _clean_git(*args):
     return "c0ffee" if args[0] in ("log", "rev-parse") else ""
 
 
-def _cli_args(tmp_path, splits=("dev",) * 4, manifests=(MANIFEST, MANIFEST)):
-    """Two runs (base ranks old, good; new ranks good, new) and their argv up to --out."""
+def _cli_args(tmp_path, splits=("dev",) * 4, manifests=(MANIFEST, MANIFEST), new_test=None):
+    """Two runs (base ranks old, good; new ranks good, new, or `new_test` on `test`
+    questions when given) and their argv up to --out."""
     questions = [
         {"id": f"q{i}", "question": "?", "split": split, "kind": "passage", "gold": {}}
         for i, split in enumerate(splits)
@@ -139,7 +140,17 @@ def _cli_args(tmp_path, splits=("dev",) * 4, manifests=(MANIFEST, MANIFEST)):
         run.mkdir()
         _jsonl(
             run / "lists.jsonl",
-            [{"qid": q["id"], "lists": {"boost_actual": ranked}} for q in questions],
+            [
+                {
+                    "qid": q["id"],
+                    "lists": {
+                        "boost_actual": new_test
+                        if run == new and new_test and q["split"] == "test"
+                        else ranked
+                    },
+                }
+                for q in questions
+            ],
         )
         (run / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     labels = [
@@ -208,6 +219,22 @@ def test_cli_test_gate_adds_the_v5_verdict(tmp_path, monkeypatch):
     }
     text = (out / "change.md").read_text(encoding="utf-8")
     assert "## Test gate (v5)" in text and "**v5: " in text
+
+
+def test_cli_v5_fails_when_only_the_test_gate_fails(tmp_path, monkeypatch):
+    """v5 = rule C AND the test gate: a corpus that helps `dev` but hurts `test` fails."""
+    from eval import change, score
+
+    monkeypatch.setattr(score, "_git", _clean_git)
+    out = tmp_path / "change"
+    argv = _cli_args(tmp_path, splits=("dev", "dev", "test", "test"), new_test=["new", "old"])
+    assert change.main([*argv, "--test-gate", "--out", str(out)]) == 0
+
+    result = json.loads((out / "change.json").read_text(encoding="utf-8"))
+    assert result["rule_c"]["pass"] is True
+    assert result["test_gate"]["pass"] is False
+    assert result["verdict"] == {"rule": "v5", "pass": False}
+    assert "**v5: fail**" in (out / "change.md").read_text(encoding="utf-8")
 
 
 def test_runs_with_different_routing_are_refused(tmp_path, monkeypatch, capsys):

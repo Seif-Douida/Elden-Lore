@@ -1,0 +1,179 @@
+{
+ "base": "20261205-1428_m4",
+ "new": "20261206-1111_m4c",
+ "labels": "audited",
+ "scored_at": "2026-12-06T11:20:48+00:00",
+ "prereg_commits": {
+  "preregistration-v2.md": "5b9bae1de124499c7dcbec78db389243853ea69b",
+  "preregistration-v3.md": "6352ae65659614e9c0347df0912361c3afeaa320",
+  "preregistration-v4.md": "b548f68991909dcc905838fc67978e4ff7f44bb4",
+  "preregistration-v5.md": "8d073154aa1bc73ab0b746c21621349c50e95409"
+ },
+ "rule_c": {
+  "arm": "boost_actual",
+  "population": "dev|passage",
+  "metrics": {
+   "recall@8": {
+    "base": 0.24932845602705234,
+    "new": 0.26669396653280675,
+    "diff": 0.017365510505754408,
+    "lo": 0.0035168210854186473,
+    "hi": 0.035021463546615984,
+    "n": 82
+   },
+   "ndcg@8": {
+    "base": 0.48885695213586644,
+    "new": 0.49293883761483276,
+    "diff": 0.004081885478966345,
+    "lo": -0.007666484620362157,
+    "hi": 0.015587298016414883,
+    "n": 83
+   }
+  },
+  "judged": {
+   "base": 1.0,
+   "new": 1.0
+  },
+  "checks": {
+   "not_worse": true,
+   "no_drop": true,
+   "slice_improves": true,
+   "judged": true
+  },
+  "slice_significant": false,
+  "pass": true,
+  "slices": {
+   "dlc": {
+    "base": 0.48654866243584405,
+    "new": 0.4937147820058299,
+    "diff": 0.0071661195699859025,
+    "lo": -0.014167269530876688,
+    "hi": 0.028187228186939528,
+    "n": 18
+   },
+   "intent:dialogue": {
+    "base": 0.39155767950010373,
+    "new": 0.39155767950010373,
+    "diff": 0.0,
+    "lo": 0.0,
+    "hi": 0.0,
+    "n": 5
+   },
+   "intent:drops": {
+    "base": 0.27604711121369285,
+    "new": 0.27604711121369285,
+    "diff": 0.0,
+    "lo": 0.0,
+    "hi": 0.0,
+    "n": 5
+   },
+   "intent:location": {
+    "base": 0.43833327906826597,
+    "new": 0.4448691789706018,
+    "diff": 0.006535899902335795,
+    "lo": -0.00040658821725768807,
+    "hi": 0.015315823590385712,
+    "n": 27
+   },
+   "intent:lore": {
+    "base": 0.6230517628029487,
+    "new": 0.6407219598614411,
+    "diff": 0.017670197058492328,
+    "lo": -0.020004177498867255,
+    "hi": 0.05590233214274859,
+    "n": 21
+   },
+   "intent:none": {
+    "base": 0.483118348943184,
+    "new": 0.483118348943184,
+    "diff": 0.0,
+    "lo": 0.0,
+    "hi": 0.0,
+    "n": 2
+   },
+   "intent:quest": {
+    "base": 0.5844840640377634,
+    "new": 0.589430747222587,
+    "diff": 0.004946683184823576,
+    "lo": -0.006129701203137795,
+    "hi": 0.020002796444803184,
+    "n": 7
+   },
+   "intent:strategy": {
+    "base": 0.44523251795866836,
+    "new": 0.43083189694367824,
+    "diff": -0.014400621014990126,
+    "lo": -0.04320186304497038,
+    "hi": 0.0,
+    "n": 10
+   },
+   "intent:summary": {
+    "base": 0.46801119904423855,
+    "new": 0.4514499468807281,
+    "diff": -0.016561252163510416,
+    "lo": -0.0862832499191986,
+    "hi": 0.03376884456565568,
+    "n": 6
+   }
+  },
+  "unpaired": []
+ },
+ "inputs": {
+  "set_sha256": "c85eab8d1c1eff709849a7226ee06bafdb0b6fb9a717b8f181eb206693d97fa4",
+  "base_lists_sha256": "6ab8bd136ec6d168966b19b2c939f573c4cd3cecb376ad9aaadd6942c4bc8f9e",
+  "new_lists_sha256": "d7f3b1aa08692ccc8ac5f7f5c924bcd66c4671d06266942dd5fc763a0c29316c",
+  "label_files": {
+   "backend/eval/qrels/v2.jsonl": "8b3dee805493c58e580ea44b29a53595073e28a6abe4282b1893e5b3f258a505",
+   "backend/eval/qrels/v2_m4.jsonl": "e0d1f6317f7ac25aa6a071bf013a79fea7ee19896e97e7486e53b42b3b4474a8",
+   "backend/eval/qrels/v2_m4c.jsonl": "d826d33ce44f51e578d83aa56b2f415ce78f92b93e27ce63c5a99d318ff0e912",
+   "backend/eval/qrels/v2_audit2.jsonl": "9b13d72f3d9fc1917c0bf1d5cc0a3685f2ccadddd570b9c1016edc5b10fa1ad6",
+   "backend/eval/qrels/v2_m4_audit.jsonl": "126986b6b3bbaa3263c7c6f5d885fedcd04292276c0ced0b3c0acada76093b7c"
+  },
+  "scoring_code": {
+   "sha": "8d073154aa1bc73ab0b746c21621349c50e95409",
+   "dirty": true
+  },
+  "routing": {
+   "path": "backend/eval/routing/20261203-1603/decisions.jsonl",
+   "sha256": "06b51f9f2430077ccef8b0524ab21249edf89df9f43bcc4b80e32742e352d3b6",
+   "repeat": 1
+  },
+  "depth": 20
+ },
+ "test_gate": {
+  "arm": "boost_actual",
+  "population": "test|passage",
+  "metrics": {
+   "recall@8": {
+    "base": 0.20955477895161662,
+    "new": 0.21282275280782578,
+    "diff": 0.0032679738562091504,
+    "lo": -0.00784547152194211,
+    "hi": 0.01746031746031746,
+    "n": 42
+   },
+   "ndcg@8": {
+    "base": 0.47694026522415517,
+    "new": 0.4668741736791374,
+    "diff": -0.01006609154501772,
+    "lo": -0.03158392868109562,
+    "hi": 0.006957203831519738,
+    "n": 42
+   }
+  },
+  "judged": {
+   "base": 1.0,
+   "new": 1.0
+  },
+  "checks": {
+   "not_worse": true,
+   "judged": true
+  },
+  "pass": true,
+  "unpaired": []
+ },
+ "verdict": {
+  "rule": "v5",
+  "pass": true
+ }
+}
