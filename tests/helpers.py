@@ -443,3 +443,59 @@ def make_embedded_build(root, build_id: str, chunks: list[dict]):
     finally:
         cache.close()
     return out
+
+
+# ── ONNX cross-encoder fakes (core/reranker.py) ──────────────────────────────
+
+
+@dataclass
+class FakePairEncoding:
+    ids: list[int]
+    attention_mask: list[int]
+    type_ids: list[int]
+
+
+class FakePairTokenizer:
+    """Stands in for tokenizers.Tokenizer on (query, passage) pairs. Each pair
+    encodes as [101, len(passage), 102], so a fake session can tell rows apart."""
+
+    def __init__(self, vocab: dict[str, int] | None = None):
+        self.vocab = vocab or {"[PAD]": 0}
+        self.truncation: dict | None = None
+        self.padding: dict | None = None
+        self.batches: list[list[tuple[str, str]]] = []
+
+    def enable_truncation(self, max_length, **kwargs):
+        self.truncation = {"max_length": max_length, **kwargs}
+
+    def enable_padding(self, **kwargs):
+        self.padding = kwargs
+
+    def token_to_id(self, token: str):
+        return self.vocab.get(token)
+
+    def encode_batch(self, pairs):
+        self.batches.append(list(pairs))
+        return [FakePairEncoding([101, len(p), 102], [1, 1, 1], [0, 1, 1]) for _, p in pairs]
+
+
+@dataclass
+class _FakeInput:
+    name: str
+
+
+class FakeOnnxSession:
+    """A cross-encoder session: one logit per row, equal to input_ids[:, 1]."""
+
+    def __init__(self, inputs=("input_ids", "attention_mask", "token_type_ids")):
+        self._inputs = [_FakeInput(n) for n in inputs]
+        self.feeds: list[dict] = []
+
+    def get_inputs(self):
+        return self._inputs
+
+    def run(self, output_names, feeds):
+        import numpy as np
+
+        self.feeds.append(feeds)
+        return [feeds["input_ids"][:, 1:2].astype(np.float32)]
