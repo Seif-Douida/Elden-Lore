@@ -216,10 +216,12 @@ class Retriever:
         return {"embed_ms": int((t1 - t0) * 1000), "qdrant_ms": int((t2 - t1) * 1000)}
 
     # ── filter builder ───────────────────────────────────────────────────────
-    def _build_filter(self, entities, category, chunk_type, doc_type, facets=None):
+    def _build_filter(self, entities, category, chunk_type, doc_type, facets=None, urls=None):
         from qdrant_client.models import FieldCondition, Filter, MatchAny, MatchValue
 
         must = []
+        if urls:  # never an empty MatchAny (Qdrant panics)
+            must.append(FieldCondition(key="url", match=MatchAny(any=list(urls))))
         if entities:
             must.append(FieldCondition(key="entities", match=MatchAny(any=entities)))
         if category:
@@ -461,9 +463,11 @@ class Retriever:
         facets: dict | None = None,
         fetch_k: int = DEFAULT_FETCH_K,
         subject_boost: bool = True,
+        urls: list[str] | None = None,
     ) -> list[RetrievedChunk]:
+        """`urls` restricts the search to those pages (M7a's link-graph source, eval only)."""
         vector = self.embed_query(query)
-        qfilter = self._build_filter(entities, category, chunk_type, doc_type, facets)
+        qfilter = self._build_filter(entities, category, chunk_type, doc_type, facets, urls)
 
         any_boost = (
             intent and (boost_section or boost_breadcrumb or boost_chunktype)

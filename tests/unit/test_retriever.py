@@ -204,3 +204,16 @@ def test_results_are_truncated_to_k():
 def test_empty_search_returns_empty():
     r, _, _ = make_retriever([])
     assert r.retrieve("q") == []
+
+
+def test_urls_filter_is_a_match_any_on_url():
+    """M7a graph source: restrict a search to a page neighbourhood (eval only)."""
+    client = FakeQdrantClient([])
+    r = Retriever(model=FakeVectorModel(), client=client, collection="c")
+    r.retrieve("q", urls=["https://wiki.example/A", "https://wiki.example/B"])
+    conds = client.query_calls[0]["query_filter"].must
+    url = [c for c in conds if c.key == "url"]
+    assert len(url) == 1 and isinstance(url[0].match, MatchAny)
+    assert url[0].match.any == ["https://wiki.example/A", "https://wiki.example/B"]
+    r.retrieve("q", urls=[])  # never an empty MatchAny (Qdrant panics)
+    assert client.query_calls[1]["query_filter"] is None

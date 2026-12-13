@@ -12,6 +12,11 @@ Rules (decided from stress-test evidence):
   - boosts → all four (section, breadcrumb, chunktype, diversity) whenever the
     router supplies an intent; diversity-only when it doesn't.
   - needs_retrieval == False → short-circuit, return no chunks (greetings).
+  - M7a rerank mode (SearchConfig.rerank, env RERANK_ENABLED, default off): the pool is
+    production's filtered search plus an unfiltered search (and, in the eval, the
+    link-graph neighbourhood of the routed entity), duplicate texts dropped keeping the
+    filtered copy; a cross-encoder orders it and it is cut to k. Any failure (no model,
+    error, timeout, wrong scores) falls back to today's order, with a note.
 
 Output bundles the chunks with the routing decision and diagnostics, ready for
 the generation layer to build a prompt.
@@ -19,12 +24,20 @@ the generation layer to build a prompt.
 
 from __future__ import annotations
 
+import logging
+import math
+import os
 import re
+import statistics
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
+from core.reranker import RERANK_MODELS, OnnxReranker
 from core.retriever import RetrievedChunk, Retriever
 from core.router import ResolvedDecision, Router
+
+log = logging.getLogger(__name__)
 
 # Facet whitelist — the LLM sometimes emits junk keys ('enumerate_group' inside
 # facets) or malformed ones; only these reach the retriever as hard filters.
@@ -112,19 +125,136 @@ class PipelineResult:
     retrieved: bool  # did we hit the retriever at all?
     entity_fallback: bool = False  # did the entity filter fall back?
     notes: list[str] = field(default_factory=list)
-    timings: dict = field(default_factory=dict)  # {router_ms, retrieval_ms}
+    timings: dict = field(default_factory=dict)  # {router_ms, retrieval_ms[, rerank_ms]}
     roster: list[str] = field(default_factory=list)  # enumeration titles (A)
+    search_entities: list[str] = field(default_factory=list)  # the entity filter used
+
+
+# ── M7a: rerank mode ──────────────────────────────────────────────────────────
+
+_TRUE = {"1", "true", "yes", "on"}
+
+
+@dataclass(frozen=True)
+class SearchConfig:
+    """How the candidate pool is built and ordered. rerank=False is today's search."""
+
+    rerank: bool = False
+    pool_n: int = 40  # candidates per source
+    unfiltered: bool = True  # add a search without any filter or boost
+    graph: bool = False  # add the routed entity's link-graph neighbourhood (eval)
+    entity_prior: bool = False  # lift the routed entity's own page by half a score SD
+    model: str = "minilm6"  # a core.reranker.RERANK_MODELS key
+    timeout_ms: int = 2000  # past this the request gets today's order
+    threads: int | None = None  # ONNX intra-op threads (None = runtime default)
+
+    @classmethod
+    def from_env(cls) -> SearchConfig:
+        return cls(
+            rerank=os.getenv("RERANK_ENABLED", "").strip().lower() in _TRUE,
+            pool_n=int(os.getenv("RERANK_POOL_N") or 40),
+            model=os.getenv("RERANK_MODEL") or "minilm6",
+            timeout_ms=int(os.getenv("RERANK_TIMEOUT_MS") or 2000),
+            threads=int(os.getenv("RERANK_THREADS") or 0) or None,
+        )
+
+
+@dataclass
+class Candidate:
+    chunk: RetrievedChunk
+    source: str  # "filtered" | "unfiltered" | "graph"
+
+
+def order_pool(
+    pool: list[Candidate],
+    scores: list[float],
+    k: int,
+    entities: list[str],
+    entity_prior: bool,
+) -> list[RetrievedChunk]:
+    """The pool by reranker score, best first (ties keep pool order), cut to k. With
+    the prior, a chunk whose page subject is a routed entity gets +0.5 x the population
+    SD of the pool's scores first: one fixed value, scaled to each model's score range."""
+    adjusted = list(scores)
+    if entity_prior and entities and len(scores) > 1:
+        lift = 0.5 * statistics.pstdev(scores)
+        wanted = {e.lower() for e in entities}
+        for i, cand in enumerate(pool):
+            if cand.chunk.subject and cand.chunk.subject.lower() in wanted:
+                adjusted[i] += lift
+    order = sorted(range(len(pool)), key=lambda i: -adjusted[i])
+    return [pool[i].chunk for i in order[:k]]
+
+
+def fallback_order(pool: list[Candidate], k: int) -> list[RetrievedChunk]:
+    """Today's order: the filtered chunks as retrieved (boost order), then the other
+    sources' extras by vector score."""
+    filtered = [c.chunk for c in pool if c.source == "filtered"]
+    extras = sorted((c.chunk for c in pool if c.source != "filtered"), key=lambda c: -c.score)
+    return (filtered + extras)[:k]
+
+
+# Two workers: two visitors at once can both be reranked. A timed-out call keeps its
+# worker until the model returns; its result is never read.
+_RERANK_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="rerank")
+
+
+@dataclass
+class _Plan:
+    """Everything retrieve_for decides from the routing before searching."""
+
+    k: int
+    common: dict
+    embed_query: str
+    entities: list[str]
+    facet_filter: dict | None
+    sort: str | None
+    det_group: str | None
+    enum_group: str | None
+    notes: list[str]
 
 
 class Pipeline:
-    def __init__(self, router: Router | None = None, retriever: Retriever | None = None) -> None:
+    def __init__(
+        self,
+        router: Router | None = None,
+        retriever: Retriever | None = None,
+        reranker=None,
+        search: SearchConfig | None = None,
+        graph=None,
+    ) -> None:
         # Optional injection points for tests; defaults are the production wiring.
         self._router = router if router is not None else Router()
         self._retriever = retriever if retriever is not None else Retriever()
+        self._search = search if search is not None else SearchConfig.from_env()
+        self._graph = graph  # has neighbourhood(entities) -> list[url] (eval only)
+        self._reranker = reranker
+        self._reranker_failed = False
+        if reranker is None and self._search.rerank:
+            try:
+                self._reranker = OnnxReranker(
+                    RERANK_MODELS[self._search.model], threads=self._search.threads
+                )
+            except Exception:
+                log.exception("reranker.load_failed")
+                self._reranker_failed = True
+
+    def reranker_state(self) -> str:
+        """ "off" (rerank mode not configured), "ready", or "failed" (didn't load:
+        every request gets today's order)."""
+        if not self._search.rerank:
+            return "off"
+        return "ready" if self._reranker is not None else "failed"
 
     def warm_up(self) -> dict[str, int]:
-        """Warm the retrieval path before serving (see Retriever.warm_up)."""
-        return self._retriever.warm_up()
+        """Warm the retrieval path before serving (see Retriever.warm_up), and the
+        reranker's first inference when it serves."""
+        timings = self._retriever.warm_up()
+        if self.reranker_state() == "ready":
+            t0 = time.perf_counter()
+            self._reranker.score("warm up", ["warm up"])
+            timings["rerank_ms"] = int((time.perf_counter() - t0) * 1000)
+        return timings
 
     def run(
         self, question: str, history: str | None = None, k: int = DEFAULT_TOP_K
@@ -142,22 +272,139 @@ class Pipeline:
         decision: ResolvedDecision,
         k: int = DEFAULT_TOP_K,
         boost: bool = True,
+        search: SearchConfig | None = None,
     ) -> PipelineResult:
         """Everything after routing: filters, fallbacks, boosts, roster.
 
         `run` calls this with the live decision. The retrieval eval (M5a) replays saved
         decisions through it; `boost=False` keeps every filter and fallback but turns off
         the intent boosts, the diversity penalty and the subject boost (its no-boost arm).
+        `search` overrides the pipeline's SearchConfig for this call (the M7a eval).
         """
-        timings = {"router_ms": 0, "retrieval_ms": 0}
-        notes: list[str] = []
-
-        # Greetings / chitchat — no retrieval.
+        search = search if search is not None else self._search
         if not decision.needs_retrieval:
-            notes.append("needs_retrieval=False → skipped retrieval")
-            return PipelineResult(
-                question, decision, [], retrieved=False, notes=notes, timings=timings
+            return self._skipped(question, decision)
+        if search.rerank:
+            return self._reranked(question, decision, k, boost, search)
+
+        plan = self._plan(question, decision, k, boost)
+        timings = {"router_ms": 0, "retrieval_ms": 0}
+        _tr = time.perf_counter()
+        chunks, entity_fallback = self._filtered(plan)
+        timings["retrieval_ms"] = int((time.perf_counter() - _tr) * 1000)
+        roster = self._roster(plan, decision)
+        return PipelineResult(
+            question=question,
+            decision=decision,
+            chunks=chunks,
+            retrieved=True,
+            entity_fallback=entity_fallback,
+            notes=plan.notes,
+            timings=timings,
+            roster=roster,
+            search_entities=plan.entities,
+        )
+
+    def candidates(
+        self,
+        question: str,
+        decision: ResolvedDecision,
+        n: int,
+        search: SearchConfig,
+        boost: bool = True,
+    ) -> tuple[list[Candidate], PipelineResult]:
+        """The rerank pool: filtered@n exactly as today's search builds it (filters,
+        fallbacks, boosts), then unfiltered@n (no filter, no boost), then the graph
+        neighbourhood@n when configured; a text seen before is dropped (the filtered
+        copy wins). The result carries the roster, notes and fallback flag; no chunks."""
+        if not decision.needs_retrieval:
+            return [], self._skipped(question, decision)
+        plan = self._plan(question, decision, DEFAULT_TOP_K, boost)
+        timings = {"router_ms": 0, "retrieval_ms": 0}
+        _tr = time.perf_counter()
+        filtered, entity_fallback = self._filtered(plan, k=n, fetch_k=n)
+        sources = [("filtered", filtered)]
+        if search.unfiltered:
+            sources.append(
+                ("unfiltered", self._retriever.retrieve(plan.embed_query, k=n, fetch_k=n))
             )
+        if search.graph and self._graph is not None and plan.entities:
+            urls = self._graph.neighbourhood(plan.entities)
+            if urls:
+                graph_chunks = self._retriever.retrieve(plan.embed_query, k=n, fetch_k=n, urls=urls)
+                sources.append(("graph", graph_chunks))
+        seen: set[str] = set()
+        pool: list[Candidate] = []
+        for source, chunks in sources:
+            for c in chunks:
+                if c.raw_text in seen:
+                    continue
+                seen.add(c.raw_text)
+                pool.append(Candidate(c, source))
+        timings["retrieval_ms"] = int((time.perf_counter() - _tr) * 1000)
+        result = PipelineResult(
+            question=question,
+            decision=decision,
+            chunks=[],
+            retrieved=True,
+            entity_fallback=entity_fallback,
+            notes=plan.notes,
+            timings=timings,
+            roster=self._roster(plan, decision),
+            search_entities=plan.entities,
+        )
+        return pool, result
+
+    # ── internals ────────────────────────────────────────────────────────────
+
+    @staticmethod
+    def _skipped(question: str, decision: ResolvedDecision) -> PipelineResult:
+        # Greetings / chitchat — no retrieval.
+        return PipelineResult(
+            question,
+            decision,
+            [],
+            retrieved=False,
+            notes=["needs_retrieval=False → skipped retrieval"],
+            timings={"router_ms": 0, "retrieval_ms": 0},
+        )
+
+    def _reranked(self, question, decision, k, boost, search) -> PipelineResult:
+        pool, result = self.candidates(question, decision, search.pool_n, search, boost=boost)
+        k = _k_for(decision.intent, k)
+        if not pool:
+            return result
+        query = decision.retrieval_query or question
+        t0 = time.perf_counter()
+        scores, reason = self._score(query, [c.chunk.text for c in pool], search)
+        result.timings["rerank_ms"] = int((time.perf_counter() - t0) * 1000)
+        if reason:
+            result.notes.append(f"rerank fallback: {reason}")
+            log.warning("rerank.fallback", extra={"fields": {"reason": reason}})
+            result.chunks = fallback_order(pool, k)
+        else:
+            result.chunks = order_pool(pool, scores, k, result.search_entities, search.entity_prior)
+        return result
+
+    def _score(self, query: str, texts: list[str], search: SearchConfig):
+        """(scores, None) or (None, reason): off | failed | timeout | error | bad_scores."""
+        if self._reranker is None:
+            return None, ("failed" if self._reranker_failed else "off")
+        future = _RERANK_POOL.submit(self._reranker.score, query, texts)
+        try:
+            scores = future.result(timeout=search.timeout_ms / 1000)
+        except TimeoutError:
+            future.cancel()  # no-op once running; the late result is simply never read
+            return None, "timeout"
+        except Exception:
+            log.exception("rerank.error")
+            return None, "error"
+        if len(scores) != len(texts) or not all(math.isfinite(s) for s in scores):
+            return None, "bad_scores"
+        return scores, None
+
+    def _plan(self, question, decision, k, boost) -> _Plan:
+        notes: list[str] = []
 
         # Broad intents (summary/quest/lore) get more chunks for completeness.
         k = _k_for(decision.intent, k)
@@ -262,9 +509,30 @@ class Pipeline:
                 notes.append(f"dropped origin entity from filter (was {entities}, now {kept})")
                 entities = kept
 
+        return _Plan(
+            k=k,
+            common=common,
+            embed_query=embed_query,
+            entities=entities,
+            facet_filter=facet_filter,
+            sort=sort,
+            det_group=det_group,
+            enum_group=enum_group,
+            notes=notes,
+        )
+
+    def _filtered(self, plan: _Plan, **overrides) -> tuple[list[RetrievedChunk], bool]:
+        """Today's search (filters, graceful fallbacks, boosts). `overrides` replace
+        k / add fetch_k for the rerank pool."""
+        common = {**plan.common, **overrides}
+        entities, facet_filter, embed_query, notes = (
+            plan.entities,
+            plan.facet_filter,
+            plan.embed_query,
+            plan.notes,
+        )
         # ── Retrieval with graceful fallback ─────────────────────────────────
         entity_fallback = False
-        _tr = time.perf_counter()
         if entities:
             # A specific named entity IS the precision signal — retrieve its own
             # chunks and do NOT also hard-filter by facet. A stray facet ('how many
@@ -284,8 +552,12 @@ class Pipeline:
             if not chunks and facet_filter:
                 notes.append(f"facet {facet_filter} empty → no-facet search")
                 chunks = self._retriever.retrieve(embed_query, **common)
-        timings["retrieval_ms"] = int((time.perf_counter() - _tr) * 1000)
 
+        return chunks, entity_fallback
+
+    def _roster(self, plan: _Plan, decision) -> list[str]:
+        sort, det_group, enum_group = plan.sort, plan.det_group, plan.enum_group
+        facet_filter, notes = plan.facet_filter, plan.notes
         # Enumeration / relational / superlative: build a precise roster from
         # metadata (the vector chunks above still provide descriptions). Empty →
         # ignore and fall back to the normal answer.
@@ -332,16 +604,7 @@ class Pipeline:
                     f"enumerate group={group} facets={facet_filter} → {len(roster)} titles"
                 )
 
-        return PipelineResult(
-            question=question,
-            decision=decision,
-            chunks=chunks,
-            retrieved=True,
-            entity_fallback=entity_fallback,
-            notes=notes,
-            timings=timings,
-            roster=roster,
-        )
+        return roster
 
 
 # ── CLI test harness ──────────────────────────────────────────────────────────

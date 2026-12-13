@@ -55,3 +55,21 @@ def test_main_warm_up_never_raises_and_logs_the_failure(caplog):
     with caplog.at_level(logging.WARNING, logger="api.main"):
         assert warm_up(_Broken()) is None
     assert any(r.getMessage() == "warmup.failed" for r in caplog.records)
+
+
+def test_warm_up_includes_one_rerank():
+    from core.pipeline import SearchConfig
+    from tests.helpers import FakeReranker
+
+    reranker = FakeReranker()
+    retriever = Retriever(model=FakeVectorModel(), client=FakeQdrantClient([]), collection="c")
+    pipeline = Pipeline(
+        router=FakeRouter(make_decision()),
+        retriever=retriever,
+        reranker=reranker,
+        search=SearchConfig(rerank=True),
+    )
+    assert set(pipeline.warm_up()) == {"embed_ms", "qdrant_ms", "rerank_ms"}
+    assert len(reranker.calls) == 1
+    off = Pipeline(router=FakeRouter(make_decision()), retriever=retriever)
+    assert "rerank_ms" not in off.warm_up()

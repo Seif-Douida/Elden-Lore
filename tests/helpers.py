@@ -499,3 +499,35 @@ class FakeOnnxSession:
 
         self.feeds.append(feeds)
         return [feeds["input_ids"][:, 1:2].astype(np.float32)]
+
+
+class FakeReranker:
+    """Stands in for core.reranker.OnnxReranker. `scores` is a list (returned as is)
+    or a callable (query, passages) -> list; default: the passage length. Records
+    every call; `sleep_s` and `raises` simulate a slow or broken model."""
+
+    def __init__(self, scores=None, raises: Exception | None = None, sleep_s: float = 0.0):
+        from core.reranker import RerankerSpec
+
+        self.spec = RerankerSpec("fake", "fake/reranker", "0" * 40, "onnx/model.onnx", False)
+        self.scores, self.raises, self.sleep_s = scores, raises, sleep_s
+        self.calls: list[tuple[str, list[str]]] = []
+
+    def score(self, query: str, passages: list[str]) -> list[float]:
+        import time
+
+        self.calls.append((query, list(passages)))
+        if self.sleep_s:
+            time.sleep(self.sleep_s)
+        if self.raises is not None:
+            raise self.raises
+        if callable(self.scores):
+            return self.scores(query, passages)
+        if self.scores is not None:
+            return list(self.scores)
+        return [float(len(p)) for p in passages]
+
+
+def title_of(text: str) -> str:
+    """make_chunk's text is '[Title] ...'."""
+    return text[1 : text.index("]")]

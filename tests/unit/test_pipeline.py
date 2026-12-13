@@ -318,3 +318,311 @@ def test_retrieve_for_depth_overrides_k_but_broad_intents_keep_their_floor():
     _, r2 = replay(make_decision(intent="summary"), k=5)
     assert r.retrieve_calls[0]["k"] == 20
     assert r2.retrieve_calls[0]["k"] == BROAD_TOP_K
+
+
+# ── M7a rerank mode ──────────────────────────────────────────────────────────
+
+import time  # noqa: E402
+
+from core.pipeline import (  # noqa: E402
+    Candidate,
+    SearchConfig,
+    fallback_order,
+    order_pool,
+)
+from tests.helpers import FakeReranker, title_of  # noqa: E402
+
+RERANK = SearchConfig(rerank=True, pool_n=40)
+
+
+def by_title(table: dict[str, float]):
+    return lambda q, ps: [table[title_of(p)] for p in ps]
+
+
+def rerank_pipeline(filtered, unfiltered, reranker=None, search=RERANK, decision=None):
+    retriever = FakeRetriever(retrieve_results=[filtered, unfiltered])
+    decision = decision or make_decision(entity_focus=["Malenia"], intent="boss")
+    pipe = Pipeline(
+        router=FakeRouter(decision), retriever=retriever, reranker=reranker, search=search
+    )
+    return pipe, retriever, decision
+
+
+def titles(chunks):
+    return [c.title for c in chunks]
+
+
+def test_search_config_from_env_defaults_off(monkeypatch):
+    for name in ("RERANK_ENABLED", "RERANK_POOL_N", "RERANK_MODEL", "RERANK_TIMEOUT_MS"):
+        monkeypatch.delenv(name, raising=False)
+    cfg = SearchConfig.from_env()
+    assert cfg.rerank is False and cfg.pool_n == 40 and cfg.model == "minilm6"
+    assert cfg.timeout_ms == 2000 and cfg.unfiltered is True and cfg.graph is False
+    monkeypatch.setenv("RERANK_ENABLED", "1")
+    monkeypatch.setenv("RERANK_POOL_N", "20")
+    monkeypatch.setenv("RERANK_MODEL", "minilm12")
+    monkeypatch.setenv("RERANK_TIMEOUT_MS", "900")
+    cfg = SearchConfig.from_env()
+    assert (cfg.rerank, cfg.pool_n, cfg.model, cfg.timeout_ms) == (True, 20, "minilm12", 900)
+
+
+def test_rerank_off_is_todays_path():
+    chunks = [make_chunk("A"), make_chunk("B")]
+    decision = make_decision(entity_focus=["Malenia"], intent="boss")
+    old = FakeRetriever(retrieve_results=[list(chunks)])
+    new = FakeRetriever(retrieve_results=[list(chunks)])
+    reranker = FakeReranker()
+    a = Pipeline(router=FakeRouter(decision), retriever=old).retrieve_for("q", decision)
+    b = Pipeline(
+        router=FakeRouter(decision),
+        retriever=new,
+        reranker=reranker,
+        search=SearchConfig(rerank=False),
+    ).retrieve_for("q", decision)
+    assert old.retrieve_calls == new.retrieve_calls
+    assert titles(a.chunks) == titles(b.chunks) and a.notes == b.notes
+    assert reranker.calls == [] and "rerank_ms" not in b.timings
+
+
+def test_pool_is_filtered_then_unfiltered_without_filters():
+    decision = make_decision(
+        entity_focus=["Malenia"], intent="boss", chunk_type_bias="dialogue", category_hint="boss"
+    )
+    pipe, r, _ = rerank_pipeline(
+        [make_chunk("F")], [make_chunk("U")], FakeReranker(), decision=decision
+    )
+    pool, _ = pipe.candidates("q", decision, 40, RERANK)
+    assert [(c.chunk.title, c.source) for c in pool] == [("F", "filtered"), ("U", "unfiltered")]
+    first, second = r.retrieve_calls
+    assert first["entities"] == ["Malenia"] and first["chunk_type"] == "dialogue"
+    assert first["k"] == 40 and first["fetch_k"] == 40 and first["diversity_penalty"] is True
+    assert second == {"query": "q", "k": 40, "fetch_k": 40}
+
+
+def test_pool_keeps_the_filtered_copy_of_a_shared_text():
+    shared = "Malenia's Scarlet Rot phase."
+    f = make_chunk("Malenia", raw_text=shared, url="https://wiki.example/Malenia")
+    u = make_chunk("Walkthrough", raw_text=shared, url="https://wiki.example/Walkthrough")
+    reranker = FakeReranker()
+    pipe, _, decision = rerank_pipeline([f], [u, make_chunk("Other")], reranker)
+    pool, _ = pipe.candidates("q", decision, 40, RERANK)
+    assert [(c.chunk.title, c.source) for c in pool] == [
+        ("Malenia", "filtered"),
+        ("Other", "unfiltered"),
+    ]
+    pipe2, _, _ = rerank_pipeline([f], [u, make_chunk("Other")], reranker)
+    pipe2.retrieve_for("q", decision)
+    assert len(reranker.calls[0][1]) == 2  # the shared text is scored once
+
+
+def test_rerank_orders_by_score_and_cuts_to_k():
+    filtered = [make_chunk(f"F{i}") for i in range(6)]
+    unfiltered = [make_chunk(f"U{i}") for i in range(6)]
+    table = {f"F{i}": float(i) for i in range(6)} | {f"U{i}": 10.0 + i for i in range(6)}
+    pipe, _, decision = rerank_pipeline(filtered, unfiltered, FakeReranker(by_title(table)))
+    res = pipe.retrieve_for("q", decision)
+    assert titles(res.chunks) == ["U5", "U4", "U3", "U2", "U1", "U0", "F5", "F4"]
+    assert "rerank_ms" in res.timings
+
+
+def test_rerank_cuts_to_14_for_broad_intents():
+    filtered = [make_chunk(f"F{i}") for i in range(10)]
+    unfiltered = [make_chunk(f"U{i}") for i in range(10)]
+    decision = make_decision(intent="summary")
+    pipe, _, _ = rerank_pipeline(filtered, unfiltered, FakeReranker(), decision=decision)
+    assert len(pipe.retrieve_for("q", decision).chunks) == BROAD_TOP_K == 14
+
+
+def test_reranker_gets_the_retrieval_query_or_the_question():
+    reranker = FakeReranker()
+    decision = make_decision(entity_focus=["Malenia"], retrieval_query="malenia weakness")
+    pipe, _, _ = rerank_pipeline([make_chunk("F")], [], reranker, decision=decision)
+    pipe.retrieve_for("what is she weak to", decision)
+    plain = make_decision(entity_focus=["Malenia"], retrieval_query=None)
+    pipe2, _, _ = rerank_pipeline([make_chunk("F")], [], reranker, decision=plain)
+    pipe2.retrieve_for("what is she weak to", plain)
+    assert [q for q, _ in reranker.calls] == ["malenia weakness", "what is she weak to"]
+    assert reranker.calls[0][1] == [make_chunk("F").text]  # the chunk's text, as in M4c's H3
+
+
+def test_entity_prior_lifts_the_routed_page_by_half_an_sd():
+    own = make_chunk("Malenia", subject="Malenia")
+    other = make_chunk("Other", subject="Other")
+    pool = [Candidate(own, "filtered"), Candidate(other, "unfiltered")]
+    # scores 1.0 and 2.0: population SD 0.5, so the prior adds 0.25 → 1.25 < 2.0
+    assert titles(order_pool(pool, [1.0, 2.0], 8, ["malenia"], entity_prior=True)) == [
+        "Other",
+        "Malenia",
+    ]
+    third = Candidate(make_chunk("Third", subject="Third"), "unfiltered")
+    scores = [1.9, 2.0, 0.0]  # SD 0.920 → prior +0.460 → Malenia 2.36 first
+    assert titles(order_pool(pool + [third], scores, 8, ["Malenia"], entity_prior=True))[0] == (
+        "Malenia"
+    )
+    assert titles(order_pool(pool + [third], scores, 8, ["Malenia"], entity_prior=False))[0] == (
+        "Other"
+    )
+
+
+def _fallback_case(reranker, search=RERANK):
+    filtered = [make_chunk("F1", score=0.5), make_chunk("F2", score=0.4)]
+    unfiltered = [make_chunk("U1", score=0.9), make_chunk("U2", score=0.3)]
+    pipe, _, decision = rerank_pipeline(filtered, unfiltered, reranker, search=search)
+    return pipe.retrieve_for("q", decision)
+
+
+@pytest.mark.parametrize(
+    ("reranker", "reason"),
+    [
+        (FakeReranker(raises=RuntimeError("onnx exploded")), "error"),
+        (FakeReranker(scores=[1.0]), "bad_scores"),
+        (FakeReranker(scores=lambda q, ps: [float("nan")] * len(ps)), "bad_scores"),
+    ],
+)
+def test_rerank_falls_back_on_error_or_wrong_score_count(reranker, reason):
+    res = _fallback_case(reranker)
+    # today's order first (filtered, boost order), then the extras by vector score
+    assert titles(res.chunks) == ["F1", "F2", "U1", "U2"]
+    assert f"rerank fallback: {reason}" in res.notes
+
+
+def test_rerank_falls_back_when_off():
+    # rerank asked for one call, but this pipeline never loaded a reranker
+    res = _fallback_case(None, search=SearchConfig(rerank=False))
+    assert res.notes == []  # rerank=False: today's path, no note
+    pipe, _, decision = rerank_pipeline(
+        [make_chunk("F")], [make_chunk("U")], None, search=SearchConfig()
+    )
+    res = pipe.retrieve_for("q", decision, search=RERANK)
+    assert titles(res.chunks) == ["F", "U"] and "rerank fallback: off" in res.notes
+
+
+def test_rerank_falls_back_when_the_model_failed_to_load(monkeypatch):
+    import core.pipeline as pipeline_mod
+
+    def boom(*a, **k):
+        raise OSError("model file missing")
+
+    monkeypatch.setattr(pipeline_mod, "OnnxReranker", boom)
+    pipe, _, decision = rerank_pipeline([make_chunk("F")], [make_chunk("U")], None)
+    assert pipe.reranker_state() == "failed"
+    res = pipe.retrieve_for("q", decision)
+    assert titles(res.chunks) == ["F", "U"] and "rerank fallback: failed" in res.notes
+
+
+def test_reranker_state():
+    assert (
+        Pipeline(
+            FakeRouter(make_decision()), FakeRetriever(), search=SearchConfig()
+        ).reranker_state()
+        == "off"
+    )
+    ready = Pipeline(
+        FakeRouter(make_decision()), FakeRetriever(), reranker=FakeReranker(), search=RERANK
+    )
+    assert ready.reranker_state() == "ready"
+
+
+def test_late_rerank_result_is_dropped():
+    reranker = FakeReranker(scores=lambda q, ps: [0.0, 9.0], sleep_s=0.3)
+    search = SearchConfig(rerank=True, timeout_ms=50)
+    filtered = [make_chunk("F1", score=0.5)]
+    retriever = FakeRetriever(
+        retrieve_results=[
+            filtered,
+            [make_chunk("U1", score=0.9)],
+            list(filtered),
+            [make_chunk("U1")],
+        ]
+    )
+    decision = make_decision(entity_focus=["Malenia"])
+    pipe = Pipeline(FakeRouter(decision), retriever, reranker=reranker, search=search)
+    t0 = time.perf_counter()
+    first = pipe.retrieve_for("q", decision)
+    assert time.perf_counter() - t0 < 0.25  # did not wait for the slow model
+    assert titles(first.chunks) == ["F1", "U1"] and "rerank fallback: timeout" in first.notes
+    time.sleep(0.35)  # the late result has arrived by now
+    reranker.sleep_s, reranker.scores = 0.0, (lambda q, ps: [5.0, 1.0])
+    second = pipe.retrieve_for("q", decision)
+    assert titles(second.chunks) == ["F1", "U1"] and not any("fallback" in n for n in second.notes)
+
+
+def test_empty_pool_skips_the_reranker():
+    reranker = FakeReranker()
+    pipe, _, decision = rerank_pipeline([], [], reranker)
+    res = pipe.retrieve_for("q", decision)
+    assert res.chunks == [] and reranker.calls == []
+
+
+def test_rerank_mode_keeps_skip_and_roster():
+    reranker = FakeReranker()
+    skip = make_decision(needs_retrieval=False)
+    pipe, r, _ = rerank_pipeline([], [], reranker, decision=skip)
+    res = pipe.retrieve_for("hello", skip)
+    assert res.retrieved is False and r.retrieve_calls == [] and reranker.calls == []
+    roster = make_decision(intent="summary", enumerate_group="Katanas")
+    retriever = FakeRetriever(
+        retrieve_results=[[make_chunk("K")], [make_chunk("U")]], enumerate_result=["Moonveil"]
+    )
+    pipe = Pipeline(FakeRouter(roster), retriever, reranker=reranker, search=RERANK)
+    res = pipe.retrieve_for("list the katanas", roster)
+    assert res.roster == ["Moonveil"] and set(titles(res.chunks)) == {"K", "U"}
+
+
+def test_fallback_order_puts_extras_by_vector_score():
+    pool = [
+        Candidate(make_chunk("F1", score=0.2), "filtered"),
+        Candidate(make_chunk("U1", score=0.3), "unfiltered"),
+        Candidate(make_chunk("G1", score=0.8), "graph"),
+    ]
+    assert titles(fallback_order(pool, 8)) == ["F1", "G1", "U1"]
+    assert titles(fallback_order(pool, 2)) == ["F1", "G1"]
+
+
+class FakeGraph:
+    def __init__(self, urls):
+        self.urls, self.calls = urls, []
+
+    def neighbourhood(self, entities):
+        self.calls.append(list(entities))
+        return list(self.urls)
+
+
+def test_graph_source_searches_the_entity_neighbourhood():
+    graph = FakeGraph(["https://wiki.example/Miquella"])
+    retriever = FakeRetriever(
+        retrieve_results=[[make_chunk("F")], [make_chunk("U")], [make_chunk("G")]]
+    )
+    decision = make_decision(entity_focus=["Malenia"])
+    search = SearchConfig(rerank=True, graph=True)
+    pipe = Pipeline(
+        FakeRouter(decision), retriever, reranker=FakeReranker(), search=search, graph=graph
+    )
+    pool, _ = pipe.candidates("q", decision, 20, search)
+    assert [(c.chunk.title, c.source) for c in pool] == [
+        ("F", "filtered"),
+        ("U", "unfiltered"),
+        ("G", "graph"),
+    ]
+    assert graph.calls == [["Malenia"]]
+    assert retriever.retrieve_calls[2] == {
+        "query": "q",
+        "k": 20,
+        "fetch_k": 20,
+        "urls": ["https://wiki.example/Miquella"],
+    }
+
+
+def test_graph_source_needs_entities_and_pages():
+    graph = FakeGraph([])
+    retriever = FakeRetriever(retrieve_results=[[make_chunk("F")], [make_chunk("U")]])
+    decision = make_decision(entity_focus=["Malenia"])
+    search = SearchConfig(rerank=True, graph=True)
+    pipe = Pipeline(
+        FakeRouter(decision), retriever, reranker=FakeReranker(), search=search, graph=graph
+    )
+    pipe.candidates("q", decision, 20, search)
+    assert len(retriever.retrieve_calls) == 2  # empty neighbourhood: no url search
+    nobody = make_decision(entity_focus=[])
+    pipe.candidates("q", nobody, 20, search)
+    assert graph.calls == [["Malenia"]]

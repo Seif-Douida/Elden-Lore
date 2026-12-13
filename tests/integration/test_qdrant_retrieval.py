@@ -276,3 +276,36 @@ def test_top_by_facet_ranks_heaviest_first(qdrant):
 def test_top_by_facet_ascending_for_cheapest(qdrant):
     ranked = retriever_for(qdrant).top_by_facet("fp_cost", group="Sorceries", desc=False)
     assert ranked == [("Glintstone Pebble", 7), ("Comet Azur", 40)]
+
+
+# ── M7a: rerank mode and the url filter ──────────────────────────────────────
+
+
+def test_urls_filter_keeps_only_those_pages(qdrant):
+    urls = ["https://wiki.example/Margit", "https://wiki.example/Godrick"]
+    out = retriever_for(qdrant).retrieve("q", k=10, urls=urls)
+    assert set(titles(out)) == {"Margit", "Godrick"} and len(out) == 3
+
+
+def test_rerank_mode_merges_both_sources_once_and_honours_k(qdrant):
+    from core.pipeline import Pipeline, SearchConfig
+    from tests.helpers import FakeReranker, FakeRouter, make_decision
+
+    decision = make_decision(entity_focus=["Moonveil"], intent="location")
+    # reverses the pool: the last candidate scores highest
+    reranker = FakeReranker(scores=lambda q, ps: [float(i) for i in range(len(ps))])
+    search = SearchConfig(rerank=True, pool_n=40)
+    pipe = Pipeline(
+        FakeRouter(decision), retriever_for(qdrant, 14), reranker=reranker, search=search
+    )
+
+    pool, _ = pipe.candidates("q", decision, 40, search)
+    sources = {c.source for c in pool}
+    raw = [c.chunk.raw_text for c in pool]
+    assert sources == {"filtered", "unfiltered"}
+    assert len(raw) == len(set(raw)) == len(DOCS)  # every point once, filtered copies kept
+    assert {c.chunk.title for c in pool if c.source == "filtered"} == {"Moonveil", "Walkthrough"}
+
+    res = pipe.retrieve_for("q", decision)
+    assert len(res.chunks) == 8 and not any("fallback" in n for n in res.notes)
+    assert [c.raw_text for c in res.chunks] == list(reversed(raw))[:8]
