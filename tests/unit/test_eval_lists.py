@@ -1,5 +1,7 @@
 """Ranked lists per arm × routing (eval/lists.py), replayed from saved decisions."""
 
+import pytest
+
 from core.pipeline import PipelineResult
 from eval.lists import LIST_NAMES, run_question
 from eval.sections import build_units
@@ -172,8 +174,14 @@ def run_grid(arms, cache=None):
 def test_arm_grid_is_pools_by_models_by_prior():
     from core.reranker import RERANK_MODELS
 
-    assert set(POOLS) == {"f40", "fu40", "fu80", "fug40", "fug80"}
-    assert len(ARM_GRID) == 5 * len(RERANK_MODELS) * 2
+    assert set(POOLS) == {"f20", "fu20", "f40", "fu40", "fu80", "fug40", "fug80"}
+    assert len(ARM_GRID) == 7 * len(RERANK_MODELS) * 2
+    assert (POOLS["fu20"].pool_n, POOLS["fu20"].unfiltered, POOLS["fu20"].graph) == (
+        20,
+        True,
+        False,
+    )
+    assert (POOLS["f20"].pool_n, POOLS["f20"].unfiltered, POOLS["f20"].graph) == (20, False, False)
     assert ARM_GRID["fug80_mxbai_xs_p1"] == ("fug80", "mxbai_xs", True)
     assert (POOLS["f40"].pool_n, POOLS["f40"].unfiltered, POOLS["f40"].graph) == (40, False, False)
     assert (POOLS["fug80"].pool_n, POOLS["fug80"].unfiltered, POOLS["fug80"].graph) == (
@@ -243,3 +251,31 @@ def test_a_routing_error_gives_empty_grid_lists():
     )
     assert out["lists"]["rr_fu40_minilm6_p0_actual"] == []
     assert out["lists"]["rr_fu40_minilm6_p0_oracle"] != []
+
+
+def test_arms_spec_expands_patterns_over_the_grid():
+    from eval.lists import expand_arms
+
+    assert expand_arms("grid") == list(ARM_GRID)
+    assert expand_arms("fu40_minilm6_p0,f20_minilm12_p1") == ["fu40_minilm6_p0", "f20_minilm12_p1"]
+    picked = expand_arms("f20,fu20,f40,fu40,fu80:minilm6,minilm12")
+    assert len(picked) == 5 * 2 * 2
+    assert "fu80_minilm12_p1" in picked and "fug40_minilm6_p0" not in picked
+    with pytest.raises(ValueError, match="unknown"):
+        expand_arms("fu40_nope_p0")
+    with pytest.raises(ValueError, match="unknown"):
+        expand_arms("fu30:minilm6")
+
+
+def test_split_keeps_only_that_split_and_drops_no_retrieval():
+    from eval.lists import pick_questions
+
+    qs = [
+        {"id": "a", "kind": "passage", "split": "dev"},
+        {"id": "b", "kind": "passage", "split": "test"},
+        {"id": "c", "kind": "no_retrieval", "split": "dev"},
+        {"id": "d", "kind": "roster", "split": "dev"},
+    ]
+    assert [q["id"] for q in pick_questions(qs)] == ["a", "b", "d"]
+    assert [q["id"] for q in pick_questions(qs, split="dev")] == ["a", "d"]
+    assert [q["id"] for q in pick_questions(qs, split="dev", limit=1)] == ["a"]

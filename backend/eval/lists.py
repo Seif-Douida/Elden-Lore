@@ -14,10 +14,11 @@ re-scored by a pinned cross-encoder; M5a/M4c only, not run with --arms).
 
 M7a grid (`--arms grid` or a comma list of ARM_GRID keys): `rr_<pool>_<model>_<prior>_<routing>`,
 built with the serving code itself (Pipeline.candidates + order_pool) and the ONNX rerankers
-of core/reranker.py. Pools: f40 (filtered only), fu40 / fu80 (filtered + unfiltered, n per
-source), fug40 / fug80 (+ the link-graph neighbourhood, needs --pages). Prior p1 lifts the
-routed entity's own page by half a score SD. Scores go through eval/rerank_cache.py. Grid
-lists store unit ids only (no chunk refs) and each row records `pool_sizes`.
+of core/reranker.py. Pools: f20 / f40 (filtered only), fu20 / fu40 / fu80 (filtered +
+unfiltered, n per source), fug40 / fug80 (+ the link-graph neighbourhood, needs --pages).
+Prior p1 lifts the routed entity's own page by half a score SD. Scores go through
+eval/rerank_cache.py. Grid lists store unit ids only (no chunk refs) and each row records
+`pool_sizes`. `--arms f20,fu20:minilm6` = those pools x models x both priors; `--split dev`.
 
   uv run python -m eval.lists --routing … --collection elden_ring_m4c_20261205 \
       --payloads <build>/embeddings/payloads.jsonl --pages <build>/pages.jsonl --arms grid
@@ -48,6 +49,8 @@ def _pools() -> dict:
         return SearchConfig(rerank=True, pool_n=n, unfiltered=unfiltered, graph=graph)
 
     return {
+        "f20": cfg(20, False, False),
+        "fu20": cfg(20, True, False),
         "f40": cfg(40, False, False),
         "fu40": cfg(40, True, False),
         "fu80": cfg(80, True, False),
@@ -69,6 +72,32 @@ def _grid() -> dict[str, tuple[str, str, bool]]:
 
 POOLS = _pools()
 ARM_GRID = _grid()  # arm key -> (pool, model key, entity prior)
+
+
+def expand_arms(spec: str) -> list[str]:
+    """'grid', a comma list of ARM_GRID keys, or '<pools>:<models>' (comma lists; both priors).
+    Raises ValueError on an unknown pool, model or arm."""
+    if spec == "grid":
+        return list(ARM_GRID)
+    if ":" in spec:
+        pools, models = (part.split(",") for part in spec.split(":", 1))
+        arms = [f"{p}_{m}_{prior}" for p in pools for m in models for prior in ("p0", "p1")]
+    else:
+        arms = spec.split(",")
+    unknown = [a for a in arms if a not in ARM_GRID]
+    if unknown:
+        raise ValueError(f"unknown arms: {unknown}")
+    return arms
+
+
+def pick_questions(questions: list[dict], split: str | None = None, limit=None) -> list[dict]:
+    """The questions with retrieval gold, optionally one split only, optionally the first n."""
+    picked = [
+        q
+        for q in questions
+        if q["kind"] != "no_retrieval" and (split is None or q.get("split") == split)
+    ]
+    return picked[:limit] if limit else picked
 
 
 class CrossEncoderReranker:
@@ -207,24 +236,25 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-rerank", action="store_true")
     ap.add_argument("--limit", type=int)
     ap.add_argument("--collection", help="Qdrant collection (default: QDRANT_COLLECTION_NAME)")
-    ap.add_argument("--arms", help="M7a grid: 'grid' or a comma list of ARM_GRID keys")
+    ap.add_argument(
+        "--arms", help="M7a grid: 'grid', a comma list of ARM_GRID keys, or '<pools>:<models>'"
+    )
+    ap.add_argument("--split", choices=("dev", "test"), help="only this split of the set")
     ap.add_argument("--pages", type=Path, help="the build's pages.jsonl (link-graph pools)")
     ap.add_argument("--score-cache", type=Path, help="sqlite score cache (default: data dir)")
     args = ap.parse_args(argv)
     arms = None
     if args.arms:
-        arms = list(ARM_GRID) if args.arms == "grid" else args.arms.split(",")
-        unknown = [a for a in arms if a not in ARM_GRID]
-        if unknown:
-            ap.error(f"unknown arms: {unknown}")
+        try:
+            arms = expand_arms(args.arms)
+        except ValueError as e:
+            ap.error(str(e))
         if any(POOLS[ARM_GRID[a][0]].graph for a in arms) and not args.pages:
             ap.error("graph pools (fug*) need --pages")
     sys.stdout.reconfigure(errors="replace")  # Windows consoles can't print every char
     load_dotenv(REPO_ROOT / ".env")
 
-    questions = [q for q in load_set(args.set)["questions"] if q["kind"] != "no_retrieval"]
-    if args.limit:
-        questions = questions[: args.limit]
+    questions = pick_questions(load_set(args.set)["questions"], args.split, args.limit)
     saved = {r["qid"]: r for r in read_records(args.routing) if r["repeat"] == args.repeat}
     missing = [q["id"] for q in questions if q["id"] not in saved]
     if missing:
@@ -264,6 +294,7 @@ def main(argv: list[str] | None = None) -> int:
                 "path": repo_relative(args.set),
                 "sha256": committed_sha256(args.set),
                 "n": len(questions),
+                "split": args.split,
             },
             "routing": {
                 "path": repo_relative(args.routing),

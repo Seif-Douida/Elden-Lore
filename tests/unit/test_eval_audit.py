@@ -262,3 +262,59 @@ def test_only_new_units_reads_the_old_payloads(tmp_path, monkeypatch, capsys):
     assert audit.main(argv) == 0
     out = capsys.readouterr().out
     assert "==== 1 / 1 " in out and "brand new text" in out and "kept text" not in out
+
+
+def test_sample_draws_only_the_given_pairs():
+    rows = qrels(30, 30, 30)
+    grades = {(r["qid"], r["unit"]): r["grade"] for r in rows}
+    allowed = {(r["qid"], r["unit"]) for r in rows if int(r["unit"][1:]) % 3 == 0}
+    picked = sample(rows, n=9, seed=1, only=allowed)
+    assert set(picked) <= allowed
+    assert Counter(grades[p] for p in picked) == {0: 3, 1: 3, 2: 3}
+
+
+def test_an_items_file_replaces_the_draw_and_keeps_its_order(tmp_path, monkeypatch, capsys):
+    from eval import audit
+
+    rows = [
+        {"url": f"https://w/{i}", "section_heading": "S", "raw_text": f"text {i}", "title": "T"}
+        for i in range(3)
+    ]
+    payloads = tmp_path / "payloads.jsonl"
+    payloads.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    units = build_units(rows)
+    uid = [units.unit_of(f"https://w/{i}", "S") for i in range(3)]
+    labels = tmp_path / "labels.jsonl"
+    labels.write_text("".join(json.dumps(label("q1", u, 1)) + "\n" for u in uid), encoding="utf-8")
+    items = tmp_path / "items.json"
+    items.write_text(json.dumps({"items": [["q1", uid[2]], ["q1", uid[0]]]}), encoding="utf-8")
+    qset = tmp_path / "set.json"
+    qset.write_text(
+        json.dumps({"questions": [{"id": "q1", "question": "Where?"}]}), encoding="utf-8"
+    )
+    answers = iter(["2", "q"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(answers))
+    argv = ["--qrels", str(labels), "--payloads", str(payloads), "--set", str(qset)]
+    argv += ["--items", str(items), "--out", str(tmp_path / "audit.jsonl")]
+    assert audit.main(argv) == 0
+    out = capsys.readouterr().out
+    assert "==== 1 / 2 " in out and "text 2" in out and "text 1" not in out
+    saved = [json.loads(line) for line in (tmp_path / "audit.jsonl").read_text().splitlines()]
+    assert [(r["unit"], r["grade"]) for r in saved] == [(uid[2], 2)]
+
+
+def test_the_report_reads_labels_from_several_qrels_files(tmp_path, capsys):
+    from eval import audit
+
+    a, b = tmp_path / "a.jsonl", tmp_path / "b.jsonl"
+    a.write_text(json.dumps(label("q1", "u1", 2)) + "\n", encoding="utf-8")
+    b.write_text(json.dumps(label("q1", "u2", 0)) + "\n", encoding="utf-8")
+    out = tmp_path / "audit.jsonl"
+    out.write_text(
+        "".join(
+            json.dumps(answer_row(p, g)) + "\n" for p, g in ((("q1", "u1"), 2), (("q1", "u2"), 0))
+        ),
+        encoding="utf-8",
+    )
+    assert audit.main(["--qrels", str(a), "--qrels", str(b), "--out", str(out), "--report"]) == 0
+    assert json.loads(capsys.readouterr().out)["n"] == 2

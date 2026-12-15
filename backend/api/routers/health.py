@@ -29,7 +29,8 @@ CATALOG = ModelCatalog(lambda: fetch_models(llm.GOOGLE_API_KEY))
 def health(request: Request) -> dict:
     pipeline = getattr(request.app.state, "pipeline", None)
     ready = pipeline is not None and getattr(request.app.state, "generator", None) is not None
-    # "off" | "ready" | "failed" (M7a: a failed reranker means today's order, never an error)
+    # "off" | "ready" | "failed" | "cooling" (M7a: a failed or cooling reranker means
+    # today's order, never an error)
     state = getattr(pipeline, "reranker_state", None)
     return {
         "status": "ok",

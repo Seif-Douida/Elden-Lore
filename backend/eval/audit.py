@@ -49,15 +49,19 @@ def sample(
     seed: int = SEED,
     exclude: set | frozenset = frozenset(),
     old_units: Container[str] = frozenset(),
+    only: Container[tuple[str, str]] | None = None,
 ) -> list[tuple[str, str]]:
     """(qid, unit) pairs: an equal share of each grader grade where available, the rest
     filled from the others; the result shuffled so the order says nothing about the grade.
     Pairs in `exclude` (shown in an earlier round) and units in `old_units` (the previous
-    corpus, for a spot audit of new units only) are never drawn."""
+    corpus, for a spot audit of new units only) are never drawn; with `only`, nothing outside
+    it is (eval/dm_audit.py: the pairs where two rankings disagree)."""
     groups: dict[int, list[tuple[str, str]]] = {g: [] for g in GRADES}
     for r in rows:
         pair = (r["qid"], r["unit"])
-        if r.get("source") == "grader" and pair not in exclude and r["unit"] not in old_units:
+        if r.get("source") != "grader" or pair in exclude or r["unit"] in old_units:
+            continue
+        if only is None or pair in only:
             groups[r["grade"]].append(pair)
     for g in GRADES:
         groups[g].sort()
@@ -81,6 +85,11 @@ def sample(
 def audited(paths) -> set[tuple[str, str]]:
     """Every (qid, unit) shown in the given answer files, skips included."""
     return {(r["qid"], r["unit"]) for p in paths for r in read_jsonl(Path(p))}
+
+
+def load_items(path: Path) -> list[tuple[str, str]]:
+    """A frozen sample (eval/dm_audit.py): its (qid, unit) pairs in the file's order."""
+    return [(q, u) for q, u in json.loads(path.read_text(encoding="utf-8"))["items"]]
 
 
 def passage(unit) -> dict:
@@ -229,7 +238,9 @@ def main(argv: list[str] | None = None) -> int:
     from eval.sections import DEFAULT_PAYLOADS, load_units
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
-    ap.add_argument("--qrels", type=Path, default=QRELS)
+    ap.add_argument(
+        "--qrels", type=Path, action="append", help=f"repeatable (default {QRELS.name})"
+    )
     ap.add_argument("--out", type=Path, default=AUDIT)
     ap.add_argument("--n", type=int, default=N_AUDIT)
     ap.add_argument("--set", type=Path, default=SET_V2)
@@ -246,6 +257,9 @@ def main(argv: list[str] | None = None) -> int:
         metavar="OLD_PAYLOADS",
         help="draw only units absent from this (previous corpus') payloads.jsonl",
     )
+    ap.add_argument(
+        "--items", type=Path, help="a frozen sample (eval/dm_audit.py) instead of a fresh draw"
+    )
     ap.add_argument("--report", action="store_true", help="print agreement and exit")
     ap.add_argument(
         "--also",
@@ -257,13 +271,16 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     sys.stdout.reconfigure(errors="replace")
 
-    rows = read_jsonl(args.qrels)
+    rows = [r for p in (args.qrels or [QRELS]) for r in read_jsonl(p)]
     if not args.report:
         questions = {q["id"]: q for q in load_set(args.set)["questions"]}
         units, _ = load_units(args.payloads)
         old_units = load_units(args.only_new_units)[0] if args.only_new_units else frozenset()
-        exclude = audited(args.exclude or EARLIER_AUDITS)
-        items = sample(rows, n=args.n, exclude=exclude, old_units=old_units)
+        if args.items:
+            items = load_items(args.items)
+        else:
+            exclude = audited(args.exclude or EARLIER_AUDITS)
+            items = sample(rows, n=args.n, exclude=exclude, old_units=old_units)
         run_audit(
             items,
             lambda item, i, n: render(questions[item[0]], units[item[1]], i, n),

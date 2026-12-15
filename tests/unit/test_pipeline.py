@@ -626,3 +626,81 @@ def test_graph_source_needs_entities_and_pages():
     nobody = make_decision(entity_focus=[])
     pipe.candidates("q", nobody, 20, search)
     assert graph.calls == [["Malenia"]]
+
+
+# ── M7a serving: the decision model as the reranker ─────────────────────────
+
+from core.dm_reranker import DmReranker, RerankSkipped  # noqa: E402
+
+
+def test_search_config_reads_the_decision_model_budget(monkeypatch):
+    monkeypatch.delenv("RERANK_TPM", raising=False)
+    assert SearchConfig.from_env().tpm == 40_000
+    monkeypatch.setenv("RERANK_TPM", "1234")
+    monkeypatch.setenv("RERANK_MODEL", "dmyes")
+    cfg = SearchConfig.from_env()
+    assert (cfg.model, cfg.tpm) == ("dmyes", 1234)
+
+
+def test_dmyes_serves_the_decision_model_on_the_production_key(monkeypatch):
+    import core.llm as llm
+    import core.pipeline as pipeline_mod
+
+    def no_onnx(*a, **k):
+        raise AssertionError("dmyes must not load an ONNX model")
+
+    monkeypatch.setattr(pipeline_mod, "OnnxReranker", no_onnx)
+    monkeypatch.setattr(llm, "GOOGLE_API_KEY", "prod-key")
+    search = SearchConfig(rerank=True, model="dmyes", tpm=1234)
+    pipe = Pipeline(FakeRouter(make_decision()), FakeRetriever(), search=search)
+    assert isinstance(pipe._reranker, DmReranker) and pipe.reranker_state() == "ready"
+    assert pipe._reranker._key == "prod-key" and pipe._reranker._budget._limit == 1234
+
+    monkeypatch.setattr(llm, "GOOGLE_API_KEY", None)
+    pipe = Pipeline(FakeRouter(make_decision()), FakeRetriever(), search=search)
+    assert pipe.reranker_state() == "failed"
+
+
+@pytest.mark.parametrize("reason", ["quota", "cooling", "bad_scores"])
+def test_a_skipped_rerank_gives_todays_order_with_its_reason(reason):
+    res = _fallback_case(FakeReranker(raises=RerankSkipped(reason)))
+    assert titles(res.chunks) == ["F1", "F2", "U1", "U2"]
+    assert f"rerank fallback: {reason}" in res.notes
+
+
+def test_reranker_state_shows_cooling():
+    class Cooling(FakeReranker):
+        def __init__(self, cooling):
+            super().__init__()
+            self._cooling = cooling
+
+        def cooling(self):
+            return self._cooling
+
+    for cooling, state in ((True, "cooling"), (False, "ready")):
+        pipe = Pipeline(
+            FakeRouter(make_decision()), FakeRetriever(), reranker=Cooling(cooling), search=RERANK
+        )
+        assert pipe.reranker_state() == state
+
+
+def test_a_failing_rerank_warm_up_only_logs():
+    class WarmRetriever(FakeRetriever):
+        def warm_up(self):
+            return {"embed_ms": 3}
+
+    reranker = FakeReranker(raises=ConnectionError("no network at boot"))
+    pipe = Pipeline(FakeRouter(make_decision()), WarmRetriever(), reranker=reranker, search=RERANK)
+    assert pipe.warm_up() == {"embed_ms": 3}
+    assert reranker.calls  # it tried once
+
+
+def test_the_kill_switch_never_calls_the_decision_model(monkeypatch):
+    import core.llm as llm
+
+    monkeypatch.setattr(llm, "GOOGLE_API_KEY", "prod-key")
+    search = SearchConfig(rerank=False, model="dmyes")
+    pipe, _, decision = rerank_pipeline([make_chunk("F")], [make_chunk("U")], None, search=search)
+    assert pipe._reranker is None and pipe.reranker_state() == "off"
+    res = pipe.retrieve_for("q", decision)
+    assert titles(res.chunks) == ["F"] and "rerank_ms" not in res.timings

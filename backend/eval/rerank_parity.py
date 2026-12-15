@@ -14,6 +14,14 @@ Needs the `pipeline` dependency group (torch, sentence-transformers). Run from b
 
     uv run python eval/rerank_parity.py --key minilm6              # report to stdout
     uv run python eval/rerank_parity.py --key minilm6 --write-golden
+
+--dev-run <grid run dir> (design §3, M7a Task 5): the same rule on the real `dev` pools. Every
+pool the run scored is rebuilt (saved decisions replayed against the run's collection; needs
+the local Qdrant), the ONNX scores come from the grid's score cache, torch scores the same
+pairs. Pass: max diff <= 1e-3 and the same top 8 in every pool up to exact ties. Writes
+parity_dev_<key>.json into the run dir.
+
+    uv run python eval/rerank_parity.py --key minilm6 --dev-run eval/runs/<ts>_m7a_dev
 """
 
 from __future__ import annotations
@@ -172,14 +180,97 @@ def compare(ref: list[float], got: list[float]) -> dict:
     }
 
 
+def top_k_agrees(ref: list[float], got: list[float], k: int = 8) -> bool:
+    """The top k by `got` match the top k by `ref` position by position, where two passages
+    with exactly the same reference score may swap."""
+    ref_top, got_top = order(ref)[:k], order(got)[:k]
+    return all(ref[a] == ref[b] for a, b in zip(ref_top, got_top, strict=True))
+
+
+def dev_pools(run_dir: Path) -> list[tuple[str, str, list[str]]]:
+    """(label, query, texts) for every pool a grid run scored, rebuilt from its manifest."""
+    from dotenv import load_dotenv
+
+    from core.pipeline import Pipeline, SearchConfig
+    from core.retriever import Retriever
+    from eval.lists import ARM_GRID, POOLS, ROUTINGS, _NoRouter, pick_questions
+    from eval.questionset import load_set
+    from eval.record import REPO_ROOT
+    from eval.routing import decision_from_dict, oracle, read_records
+
+    load_dotenv(REPO_ROOT / ".env")
+    m = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+    qs = m["question_set"]
+    questions = pick_questions(load_set(REPO_ROOT / qs["path"])["questions"], qs.get("split"))
+    saved = {
+        r["qid"]: r
+        for r in read_records(REPO_ROOT / m["routing"]["path"])
+        if r["repeat"] == m["routing"]["repeat"]
+    }
+    retriever = Retriever(collection=m["system"]["corpus"]["collection"])
+    pipeline = Pipeline(router=_NoRouter(), retriever=retriever, search=SearchConfig())
+    shapes = list(dict.fromkeys(ARM_GRID[a][0] for a in m["arms"]))
+    out = []
+    for q in questions:
+        rec = saved[q["id"]]
+        actual = decision_from_dict(rec["decision"]) if rec["decision"] else None
+        decisions = {"actual": actual, "oracle": oracle(actual, q["gold"])}
+        for routing in ROUTINGS:
+            d = decisions[routing]
+            if d is None:
+                continue
+            for shape in shapes:
+                cfg = POOLS[shape]
+                pool, _ = pipeline.candidates(q["question"], d, cfg.pool_n, cfg)
+                query = d.retrieval_query or q["question"]
+                out.append((f"{q['id']}/{routing}/{shape}", query, [c.chunk.text for c in pool]))
+    return out
+
+
+def dev_check(key: str, run_dir: Path) -> dict:
+    from eval.rerank_cache import ScoreCache
+
+    spec = RERANK_MODELS[key]
+    pools = dev_pools(run_dir)
+    cache, reranker = ScoreCache(), OnnxReranker(spec)
+    pairs = list(dict.fromkeys((q, t) for _, q, texts in pools for t in texts))
+    print(f"{len(pools)} pools, {len(pairs)} distinct pairs", file=sys.stderr)
+    ref = dict(zip(pairs, torch_scores(spec.model_id, spec.revision, pairs), strict=True))
+    worst, flips = 0.0, []
+    for label, q, texts in pools:
+        got = cache.scores(reranker, q, texts)
+        want = [ref[(q, t)] for t in texts]
+        worst = max([worst, *(abs(a - b) for a, b in zip(want, got, strict=True))])
+        if not top_k_agrees(want, got, k=8):
+            flips.append(label)
+    return {
+        "key": key,
+        "model": spec.model_id,
+        "onnx_file": spec.onnx_file,
+        "run": run_dir.name,
+        "pools": len(pools),
+        "pairs": len(pairs),
+        "max_abs_diff": worst,
+        "top8_flips": flips,
+        "pass": worst <= MAX_ABS_DIFF and not flips,
+    }
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--key", required=True, choices=sorted(RERANK_MODELS))
     ap.add_argument("--write-golden", action="store_true")
+    ap.add_argument("--dev-run", type=Path, help="grid run dir: check on its real dev pools")
     args = ap.parse_args()
     spec = RERANK_MODELS[args.key]
     if spec.quantized:
         ap.error(f"{args.key} is a quantized file: no torch twin, dev measures it directly")
+    if args.dev_run:
+        result = dev_check(args.key, args.dev_run)
+        out = args.dev_run / f"parity_dev_{args.key}.json"
+        out.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
+        print(json.dumps(result, indent=1))
+        return 0 if result["pass"] else 1
     pairs = synthetic_pairs()
     ref = torch_scores(spec.model_id, spec.revision, pairs)
     single = compare(ref, onnx_scores(OnnxReranker(spec), pairs))

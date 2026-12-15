@@ -12,6 +12,9 @@ word for word and never the grader's grade or reason.
   # M4 spot audit (new units only): append `-- --qrels eval/qrels/v2_m4.jsonl
   #   --payloads <new payloads> --only-new-units <old payloads> --n 60
   #   --out eval/qrels/v2_m4_audit.jsonl`
+  # M7a decision-model audit (a frozen sample, eval/dm_audit.py): append `-- --items
+  #   eval/qrels/v2_m7a_dm_audit_items.json --payloads <m4c payloads> --qrels <each labels file>
+  #   --out eval/qrels/v2_m7a_dm_audit.jsonl`
 
 Keys: 0 / 1 / 2 grade, S skip, B back, N next unanswered. Streamlit is not a project
 dependency: it stays out of uv.lock, so the evaluation's manifests stay clean. Settings
@@ -38,6 +41,7 @@ from eval.audit import (  # noqa: E402
     answer_row,
     audited,
     last_actions,
+    load_items,
     next_open,
     passage,
     sample,
@@ -56,13 +60,14 @@ FRESH_S = 120  # a labels file changed this recently may still be growing
 
 def _args() -> argparse.Namespace:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--qrels", type=Path, default=QRELS)
+    ap.add_argument("--qrels", type=Path, action="append")
     ap.add_argument("--out", type=Path, default=AUDIT)
     ap.add_argument("--n", type=int, default=N_AUDIT)
     ap.add_argument("--set", type=Path, default=SET_V2)
     ap.add_argument("--payloads", type=Path, default=DEFAULT_PAYLOADS)
     ap.add_argument("--exclude", type=Path, action="append")
     ap.add_argument("--only-new-units", type=Path, metavar="OLD_PAYLOADS")
+    ap.add_argument("--items", type=Path)
     return ap.parse_known_args(sys.argv[1:])[0]
 
 
@@ -103,29 +108,33 @@ def _box(inner: str) -> str:
 
 def main() -> None:
     args = _args()
+    qrels = args.qrels or [QRELS]
     st.set_page_config(page_title="Grader audit", layout="centered")
 
     if "audit_items" not in st.session_state:  # drawn once per session, like the terminal tool
-        old_units = _units(str(args.only_new_units)) if args.only_new_units else frozenset()
-        st.session_state["audit_items"] = sample(
-            read_jsonl(args.qrels),
-            n=args.n,
-            exclude=audited(args.exclude or EARLIER_AUDITS),
-            old_units=old_units,
-        )
+        if args.items:
+            st.session_state["audit_items"] = load_items(args.items)
+        else:
+            old_units = _units(str(args.only_new_units)) if args.only_new_units else frozenset()
+            st.session_state["audit_items"] = sample(
+                [r for p in qrels for r in read_jsonl(p)],
+                n=args.n,
+                exclude=audited(args.exclude or EARLIER_AUDITS),
+                old_units=old_units,
+            )
     items: list = st.session_state["audit_items"]
     actions = last_actions(read_jsonl(args.out))
     if "i" not in st.session_state:
         st.session_state.i = next_open(items, set(actions), 0)
     i: int = st.session_state.i
 
-    if args.qrels.exists() and time.time() - args.qrels.stat().st_mtime < FRESH_S:
+    if any(p.exists() and time.time() - p.stat().st_mtime < FRESH_S for p in qrels):
         st.warning(
             "The grader's labels changed in the last two minutes: grading may still be running. "
             "The sample is drawn from the finished labels, so wait until grading is done."
         )
     if not items:
-        st.error(f"No grader labels in {args.qrels}.")
+        st.error(f"No grader labels in {', '.join(p.name for p in qrels)}.")
         return
 
     done = sum(1 for it in items if it in actions)

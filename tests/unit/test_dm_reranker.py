@@ -1,0 +1,193 @@
+"""core/dm_reranker.py: the decision model serving as the reranker (M7a serving addendum).
+No network: httpx.MockTransport plays the API (answer shapes captured live, 2026-12-14)."""
+
+from __future__ import annotations
+
+import json
+
+import httpx
+import pytest
+
+from core.decisions import DecisionError
+from core.dm_reranker import (
+    DmReranker,
+    RerankSkipped,
+    TokenBudget,
+    build_request,
+    estimate_tokens,
+    parse_answers,
+    rank_scores,
+)
+from core.fallback import TierHealth
+
+
+def noul(p):
+    return {"type": "noul", "noul": p, "confidence": max(p, 1 - p)}
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+def api(handler):
+    """A DmReranker on a fake transport, with its own health and clock."""
+    clock = Clock()
+    health = TierHealth(clock=clock)
+    sent = []
+
+    def record(request):
+        sent.append(request)
+        return handler(request)
+
+    client = httpx.Client(transport=httpx.MockTransport(record))
+    rr = DmReranker("test-key", client=client, tpm=40_000, health=health, clock=clock)
+    return rr, sent, health, clock
+
+
+def answers(*ps):
+    return {"answers": {f"yes{i}": noul(p) for i, p in enumerate(ps, 1) if p is not None}}
+
+
+# ── the request ──────────────────────────────────────────────────────────────
+
+
+def test_request_body_is_pinned():
+    # The wording is load-bearing: v6 measures this exact request. Change it deliberately.
+    assert build_request("radahn drops", ["first text", "second text"], ("yes",)) == {
+        "model": "gemini-decision-1",
+        "input": [
+            {
+                "type": "text",
+                "text": "Question: radahn drops\n\nPassages:\n\n"
+                "[P1] first text\n\n[P2] second text",
+            }
+        ],
+        "questions": {
+            "yes1": {"type": "noul", "instructions": "Does passage [P1] help answer the question?"},
+            "yes2": {"type": "noul", "instructions": "Does passage [P2] help answer the question?"},
+        },
+    }
+
+
+def test_the_eval_sends_the_served_request():
+    import core.dm_reranker as core
+    import eval.decision_rerank as ev
+
+    assert ev.build_request is core.build_request
+    assert ev.parse_answers is core.parse_answers
+    assert ev.rank_scores is core.rank_scores
+
+
+def test_token_estimate_is_the_probes():
+    # 20 for the frame, then per passage chars/4 + 4 + the yes question's 50.
+    assert estimate_tokens(["x" * 400, "y" * 40], ("yes",)) == 20 + (100 + 54) + (10 + 54)
+
+
+def test_missing_answers_rank_last():
+    assert rank_scores([0.5, None, 0.9]) == [0.5, -1.0, 0.9]
+    assert parse_answers(answers(0.9, None), 1, 2, ("yes",)) == {"yes": [0.9, None]}
+
+
+# ── scoring ──────────────────────────────────────────────────────────────────
+
+
+def test_scores_are_p_yes_in_pool_order_with_the_key_in_a_header():
+    rr, sent, _, _ = api(lambda r: httpx.Response(200, json=answers(0.2, 0.97, None)))
+    assert rr.score("q", ["a", "b", "c"]) == [0.2, 0.97, -1.0]
+    assert len(sent) == 1
+    assert sent[0].url == "https://generativelanguage.googleapis.com/v1beta/decisions"
+    assert sent[0].headers["x-goog-api-key"] == "test-key"
+    assert json.loads(sent[0].content) == build_request("q", ["a", "b", "c"], ("yes",))
+
+
+def test_every_answer_missing_is_bad_scores():
+    rr, _, _, _ = api(lambda r: httpx.Response(200, json={"answers": {}}))
+    with pytest.raises(RerankSkipped) as e:
+        rr.score("q", ["a", "b"])
+    assert e.value.reason == "bad_scores"
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        lambda r: httpx.Response(503, text="unavailable"),
+        lambda r: httpx.Response(400, text="bad request"),
+    ],
+)
+def test_an_error_status_raises_and_does_not_cool(response):
+    rr, _, health, _ = api(response)
+    with pytest.raises(DecisionError):
+        rr.score("q", ["a"])
+    assert health.snapshot() == {} and not rr.cooling()
+
+
+def test_a_connection_error_raises():
+    def down(request):
+        raise httpx.ConnectError("refused")
+
+    rr, _, _, _ = api(down)
+    with pytest.raises(httpx.ConnectError):
+        rr.score("q", ["a"])
+
+
+def test_a_body_that_is_not_json_raises():
+    rr, _, _, _ = api(lambda r: httpx.Response(200, text="<html>oops</html>"))
+    with pytest.raises(ValueError):
+        rr.score("q", ["a"])
+
+
+# ── quota and cooling ────────────────────────────────────────────────────────
+
+
+def test_over_the_budget_is_skipped_as_quota_and_nothing_is_sent():
+    rr, sent, _, _ = api(lambda r: httpx.Response(200, json=answers(0.5)))
+    rr_small = DmReranker(
+        "k", client=rr._client, tpm=100, health=TierHealth(), clock=Clock()
+    )  # same fake transport, a 100-token budget
+    with pytest.raises(RerankSkipped) as e:
+        rr_small.score("q", ["x" * 400])  # ~174 estimated tokens
+    assert e.value.reason == "quota" and sent == []
+
+
+def test_the_budget_is_a_rolling_minute():
+    clock = Clock()
+    budget = TokenBudget(1000, clock=clock)
+    assert budget.try_take(700)
+    assert not budget.try_take(400)  # 1100 > 1000 inside the minute: refused, not recorded
+    assert budget.try_take(300)
+    clock.now += 59.9
+    assert not budget.try_take(1)
+    clock.now += 0.2  # the first 700 left the window, the 300 too (same instant)
+    assert budget.try_take(1000)
+
+
+def test_a_429_cools_the_reranker_and_the_next_call_sends_nothing():
+    body = {
+        "error": {
+            "code": 429,
+            "status": "RESOURCE_EXHAUSTED",
+            "details": [{"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "17s"}],
+        }
+    }
+    rr, sent, health, clock = api(lambda r: httpx.Response(429, json=body))
+    with pytest.raises(DecisionError):
+        rr.score("q", ["a"])
+    assert rr.cooling()
+    assert health.snapshot()[rr.name] == {"kind": "rate_limited", "seconds_left": 17}
+    with pytest.raises(RerankSkipped) as e:
+        rr.score("q", ["a"])
+    assert e.value.reason == "cooling" and len(sent) == 1
+    clock.now += 18
+    assert not rr.cooling()
+
+
+def test_a_per_day_429_cools_until_the_quota_day_resets():
+    body = {"error": {"code": 429, "message": "Quota exceeded: GenerateRequestsPerDayPerProject"}}
+    rr, _, health, _ = api(lambda r: httpx.Response(429, json=body))
+    with pytest.raises(DecisionError):
+        rr.score("q", ["a"])
+    assert health.snapshot()[rr.name]["kind"] == "quota_day"

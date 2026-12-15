@@ -15,8 +15,10 @@ Rules (decided from stress-test evidence):
   - M7a rerank mode (SearchConfig.rerank, env RERANK_ENABLED, default off): the pool is
     production's filtered search plus an unfiltered search (and, in the eval, the
     link-graph neighbourhood of the routed entity), duplicate texts dropped keeping the
-    filtered copy; a cross-encoder orders it and it is cut to k. Any failure (no model,
-    error, timeout, wrong scores) falls back to today's order, with a note.
+    filtered copy; a reranker orders it and it is cut to k. The served reranker is the
+    decision model (RERANK_MODEL=dmyes, core/dm_reranker.py); the ONNX cross-encoders
+    remain for the eval. Any failure (no model, error, timeout, wrong scores, the
+    free-tier budget, a 429 cooling) falls back to today's order, with a note.
 
 Output bundles the chunks with the routing decision and diagnostics, ready for
 the generation layer to build a prompt.
@@ -33,6 +35,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
+from core import llm as _llm
+from core.dm_reranker import DEFAULT_TPM, DmReranker, RerankSkipped
 from core.reranker import RERANK_MODELS, OnnxReranker
 from core.retriever import RetrievedChunk, Retriever
 from core.router import ResolvedDecision, Router
@@ -133,6 +137,7 @@ class PipelineResult:
 # ── M7a: rerank mode ──────────────────────────────────────────────────────────
 
 _TRUE = {"1", "true", "yes", "on"}
+DM_MODEL = "dmyes"  # the decision model's yes/no question (serving addendum 2026-12-14)
 
 
 @dataclass(frozen=True)
@@ -144,9 +149,10 @@ class SearchConfig:
     unfiltered: bool = True  # add a search without any filter or boost
     graph: bool = False  # add the routed entity's link-graph neighbourhood (eval)
     entity_prior: bool = False  # lift the routed entity's own page by half a score SD
-    model: str = "minilm6"  # a core.reranker.RERANK_MODELS key
+    model: str = "minilm6"  # a core.reranker.RERANK_MODELS key, or DM_MODEL (served)
     timeout_ms: int = 2000  # past this the request gets today's order
     threads: int | None = None  # ONNX intra-op threads (None = runtime default)
+    tpm: int = DEFAULT_TPM  # the decision model's estimated tokens per rolling minute
 
     @classmethod
     def from_env(cls) -> SearchConfig:
@@ -156,6 +162,7 @@ class SearchConfig:
             model=os.getenv("RERANK_MODEL") or "minilm6",
             timeout_ms=int(os.getenv("RERANK_TIMEOUT_MS") or 2000),
             threads=int(os.getenv("RERANK_THREADS") or 0) or None,
+            tpm=int(os.getenv("RERANK_TPM") or DEFAULT_TPM),
         )
 
 
@@ -232,27 +239,41 @@ class Pipeline:
         self._reranker_failed = False
         if reranker is None and self._search.rerank:
             try:
-                self._reranker = OnnxReranker(
-                    RERANK_MODELS[self._search.model], threads=self._search.threads
-                )
+                self._reranker = self._load_reranker(self._search)
             except Exception:
                 log.exception("reranker.load_failed")
                 self._reranker_failed = True
 
+    @staticmethod
+    def _load_reranker(search: SearchConfig):
+        if search.model == DM_MODEL:
+            if not _llm.GOOGLE_API_KEY:
+                raise RuntimeError("RERANK_MODEL=dmyes needs GOOGLE_API_KEY")
+            return DmReranker(_llm.GOOGLE_API_KEY, tpm=search.tpm)
+        return OnnxReranker(RERANK_MODELS[search.model], threads=search.threads)
+
     def reranker_state(self) -> str:
-        """ "off" (rerank mode not configured), "ready", or "failed" (didn't load:
-        every request gets today's order)."""
+        """ "off" (rerank mode not configured), "ready", "failed" (didn't load: every
+        request gets today's order) or "cooling" (the decision model after a 429)."""
         if not self._search.rerank:
             return "off"
-        return "ready" if self._reranker is not None else "failed"
+        if self._reranker is None:
+            return "failed"
+        cooling = getattr(self._reranker, "cooling", None)
+        return "cooling" if callable(cooling) and cooling() else "ready"
 
     def warm_up(self) -> dict[str, int]:
         """Warm the retrieval path before serving (see Retriever.warm_up), and the
-        reranker's first inference when it serves."""
+        reranker's first call when it serves (for the decision model: one tiny request
+        that opens the connection). A failing reranker warm-up only logs."""
         timings = self._retriever.warm_up()
         if self.reranker_state() == "ready":
             t0 = time.perf_counter()
-            self._reranker.score("warm up", ["warm up"])
+            try:
+                self._reranker.score("warm up", ["warm up"])
+            except Exception:
+                log.warning("rerank.warmup_failed", exc_info=True)
+                return timings
             timings["rerank_ms"] = int((time.perf_counter() - t0) * 1000)
         return timings
 
@@ -387,7 +408,8 @@ class Pipeline:
         return result
 
     def _score(self, query: str, texts: list[str], search: SearchConfig):
-        """(scores, None) or (None, reason): off | failed | timeout | error | bad_scores."""
+        """(scores, None) or (None, reason): off | failed | timeout | error | bad_scores,
+        or the decision model's own quota | cooling | bad_scores."""
         if self._reranker is None:
             return None, ("failed" if self._reranker_failed else "off")
         future = _RERANK_POOL.submit(self._reranker.score, query, texts)
@@ -396,6 +418,8 @@ class Pipeline:
         except TimeoutError:
             future.cancel()  # no-op once running; the late result is simply never read
             return None, "timeout"
+        except RerankSkipped as e:
+            return None, e.reason
         except Exception:
             log.exception("rerank.error")
             return None, "error"
