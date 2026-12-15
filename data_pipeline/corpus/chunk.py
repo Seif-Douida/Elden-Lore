@@ -116,7 +116,7 @@ def _section_atoms(blocks, next_table_id: Callable[[], int]) -> list[Atom]:
 
 def chunk_page(
     page: PageRecord,
-    tag: Callable[[str, str], list[str]],
+    tag: Callable[[str, str, str], list[str]],
     facets: dict,
     count_tokens: Callable[[str], int],
     budget: int = MAX_EMBED_TOKENS,
@@ -143,7 +143,7 @@ def chunk_page(
                     breadcrumb=list(page.breadcrumb),
                     section_heading=section,
                     chunk_type=chunk_type,
-                    entities=tag(raw, page.url),
+                    entities=tag(raw, page.url, section),
                     image_url=page.image_url,
                     facets=dict(facets),
                     stats=dict(stats or {}),

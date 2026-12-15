@@ -78,5 +78,5 @@ def test_a_page_never_loses_all_its_chunks():
     kept = remove_boilerplate(pages, find_boilerplate(pages))
     stripped = kept[5]
     assert body_texts(stripped) == []
-    chunks = chunk_page(stripped, lambda r, u: [], {}, lambda t: len(t.split()))
+    chunks = chunk_page(stripped, lambda r, u, s: [], {}, lambda t: len(t.split()))
     assert [(c.section_heading, c.raw_text) for c in chunks] == [("Overview", "Sword 05\nWeapons")]

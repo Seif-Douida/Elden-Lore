@@ -97,6 +97,31 @@ def test_stages_write_their_files(mini):
     assert moonveil[0]["facets"] == {"dlc": False, "subject": "Moonveil", "weapon_type": "Katanas"}
 
 
+def test_chunk_tags_heading_names_and_lowercase_things(mini):
+    # M7a Task 7: F1 (the section's own heading names a page) and F2 (a multi-word thing in
+    # another case) are wired into the chunk stage.
+    cache = mini / "cache"
+    write_cache(
+        cache,
+        wiki_url("Boss Hub"),
+        wiki_html(
+            "Boss Hub",
+            "<p>All bosses.</p><h3>Malenia</h3><p>Beware the magma wyrm.</p>",
+            breadcrumb=["World Information"],
+        ),
+    )
+    write_cache(
+        cache,
+        wiki_url("Magma Wyrm"),
+        wiki_html("Magma Wyrm", "<p>A foe.</p>", breadcrumb=["World Information", "Bosses"]),
+    )
+    run_all("m7a_a")
+    text = (paths.build_dir("m7a_a") / "chunks.jsonl").read_text(encoding="utf-8")
+    chunks = [json.loads(x) for x in text.splitlines()]
+    hub = {c["section_heading"]: c["entities"] for c in chunks if c["url"] == wiki_url("Boss Hub")}
+    assert hub["Malenia"] == ["Boss Hub", "Malenia", "Magma Wyrm"]
+
+
 def test_build_is_byte_identical_across_runs(mini):
     run_all("m4_a")
     run_all("m4_b")

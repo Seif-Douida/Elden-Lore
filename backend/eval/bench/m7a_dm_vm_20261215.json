@@ -1,0 +1,675 @@
+{
+ "kind": "m7a-dm-vm-check",
+ "started": "2026-12-15T11:21:05+00:00",
+ "finished": "2026-12-15T11:41:34+00:00",
+ "host": {
+  "machine": "aarch64",
+  "python": "3.12.16"
+ },
+ "collection": "elden_ring",
+ "questions": {
+  "path": "backend/eval/sets/v2.json",
+  "split": "dev",
+  "n": 60
+ },
+ "routing": {
+  "path": "backend/eval/routing/20261203-1603/decisions.jsonl",
+  "repeat": 1
+ },
+ "pool": {
+  "filtered": 40,
+  "unfiltered": 40
+ },
+ "tpm": 40000,
+ "key_env": "GOOGLE_API_KEY",
+ "warm_up": {
+  "status": "ok",
+  "ms": 272
+ },
+ "summary": {
+  "statuses": {
+   "ok": 60
+  },
+  "dm_ms": {
+   "p50": 399,
+   "p90": 545,
+   "p95": 564,
+   "max": 649,
+   "n": 60
+  },
+  "pool_ms": {
+   "p50": 143,
+   "p90": 212,
+   "p95": 248,
+   "max": 364,
+   "n": 60
+  },
+  "tokens": {
+   "p50": 10526,
+   "p90": 18610,
+   "p95": 20186,
+   "max": 25479,
+   "n": 60
+  },
+  "passages": {
+   "p50": 39,
+   "p90": 61,
+   "p95": 69,
+   "max": 76,
+   "n": 60
+  },
+  "over_ms": {
+   "1000": 0.0,
+   "1500": 0.0,
+   "2000": 0.0,
+   "3000": 0.0
+  },
+  "rule": {
+   "limit_ms": 2000,
+   "max_share": 0.2,
+   "stop": false
+  }
+ },
+ "rows": [
+  {
+   "qid": "user_somber_stones",
+   "status": "ok",
+   "passages": 56,
+   "tokens": 18787,
+   "pool_ms": 191,
+   "dm_ms": 402,
+   "waited_s": 0.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_dlc_bosses_1",
+   "status": "ok",
+   "passages": 39,
+   "tokens": 9595,
+   "pool_ms": 212,
+   "dm_ms": 314,
+   "waited_s": 0.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_dlc_first",
+   "status": "ok",
+   "passages": 76,
+   "tokens": 25479,
+   "pool_ms": 173,
+   "dm_ms": 456,
+   "waited_s": 60.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_dlc_access",
+   "status": "ok",
+   "passages": 36,
+   "tokens": 11389,
+   "pool_ms": 212,
+   "dm_ms": 469,
+   "waited_s": 0.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_castle_ensis",
+   "status": "ok",
+   "passages": 34,
+   "tokens": 10911,
+   "pool_ms": 123,
+   "dm_ms": 440,
+   "waited_s": 60.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_placidusax",
+   "status": "ok",
+   "passages": 34,
+   "tokens": 10293,
+   "pool_ms": 262,
+   "dm_ms": 330,
+   "waited_s": 0.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_messmer_lore",
+   "status": "ok",
+   "passages": 20,
+   "tokens": 4809,
+   "pool_ms": 138,
+   "dm_ms": 308,
+   "waited_s": 0.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_greatsword",
+   "status": "ok",
+   "passages": 51,
+   "tokens": 8829,
+   "pool_ms": 133,
+   "dm_ms": 509,
+   "waited_s": 0.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_bloodhound_fang",
+   "status": "ok",
+   "passages": 58,
+   "tokens": 15921,
+   "pool_ms": 135,
+   "dm_ms": 479,
+   "waited_s": 58.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_abyssal_woods",
+   "status": "ok",
+   "passages": 71,
+   "tokens": 24330,
+   "pool_ms": 162,
+   "dm_ms": 624,
+   "waited_s": 60.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_duskborn_ending",
+   "status": "ok",
+   "passages": 39,
+   "tokens": 12770,
+   "pool_ms": 148,
+   "dm_ms": 564,
+   "waited_s": 0.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_fia_quest",
+   "status": "ok",
+   "passages": 60,
+   "tokens": 20186,
+   "pool_ms": 150,
+   "dm_ms": 415,
+   "waited_s": 60.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_vyke_lore",
+   "status": "ok",
+   "passages": 52,
+   "tokens": 12410,
+   "pool_ms": 127,
+   "dm_ms": 365,
+   "waited_s": 0.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_mandatory_bosses",
+   "status": "ok",
+   "passages": 35,
+   "tokens": 9365,
+   "pool_ms": 126,
+   "dm_ms": 377,
+   "waited_s": 60.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_midra_lore",
+   "status": "ok",
+   "passages": 28,
+   "tokens": 8325,
+   "pool_ms": 162,
+   "dm_ms": 339,
+   "waited_s": 0.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_dex_build",
+   "status": "ok",
+   "passages": 56,
+   "tokens": 14011,
+   "pool_ms": 161,
+   "dm_ms": 605,
+   "waited_s": 0.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_malenia_rune",
+   "status": "ok",
+   "passages": 36,
+   "tokens": 12256,
+   "pool_ms": 133,
+   "dm_ms": 344,
+   "waited_s": 60.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_hornsent_lore",
+   "status": "ok",
+   "passages": 51,
+   "tokens": 11305,
+   "pool_ms": 140,
+   "dm_ms": 380,
+   "waited_s": 0.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_stormveil_items",
+   "status": "ok",
+   "passages": 43,
+   "tokens": 11330,
+   "pool_ms": 121,
+   "dm_ms": 545,
+   "waited_s": 0.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_heaviest_armor",
+   "status": "ok",
+   "passages": 40,
+   "tokens": 7827,
+   "pool_ms": 210,
+   "dm_ms": 490,
+   "waited_s": 60.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_consort_weakness",
+   "status": "ok",
+   "passages": 16,
+   "tokens": 6056,
+   "pool_ms": 153,
+   "dm_ms": 312,
+   "waited_s": 0.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_raya_access",
+   "status": "ok",
+   "passages": 22,
+   "tokens": 7371,
+   "pool_ms": 141,
+   "dm_ms": 322,
+   "waited_s": 0.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_haligtree_reach",
+   "status": "ok",
+   "passages": 29,
+   "tokens": 9028,
+   "pool_ms": 146,
+   "dm_ms": 319,
+   "waited_s": 0.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_haligtree_puzzle",
+   "status": "ok",
+   "passages": 48,
+   "tokens": 14295,
+   "pool_ms": 153,
+   "dm_ms": 436,
+   "waited_s": 58.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_rykard_reach",
+   "status": "ok",
+   "passages": 42,
+   "tokens": 12613,
+   "pool_ms": 149,
+   "dm_ms": 445,
+   "waited_s": 2.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_rykard_drops",
+   "status": "ok",
+   "passages": 22,
+   "tokens": 6378,
+   "pool_ms": 153,
+   "dm_ms": 330,
+   "waited_s": 0.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_goldmask_quest",
+   "status": "ok",
+   "passages": 42,
+   "tokens": 13105,
+   "pool_ms": 133,
+   "dm_ms": 357,
+   "waited_s": 58.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_blaidd_dialogue",
+   "status": "ok",
+   "passages": 56,
+   "tokens": 18610,
+   "pool_ms": 140,
+   "dm_ms": 414,
+   "waited_s": 2.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_shabriri_lore",
+   "status": "ok",
+   "passages": 31,
+   "tokens": 5800,
+   "pool_ms": 111,
+   "dm_ms": 324,
+   "waited_s": 0.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_moonlight_gs",
+   "status": "ok",
+   "passages": 37,
+   "tokens": 10810,
+   "pool_ms": 142,
+   "dm_ms": 649,
+   "waited_s": 58.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_sellia_puzzle",
+   "status": "ok",
+   "passages": 35,
+   "tokens": 8145,
+   "pool_ms": 143,
+   "dm_ms": 427,
+   "waited_s": 2.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_messmer_empyrean",
+   "status": "ok",
+   "passages": 36,
+   "tokens": 8498,
+   "pool_ms": 122,
+   "dm_ms": 360,
+   "waited_s": 0.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_highlander_set",
+   "status": "ok",
+   "passages": 68,
+   "tokens": 16122,
+   "pool_ms": 120,
+   "dm_ms": 490,
+   "waited_s": 58.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_crucible_lore",
+   "status": "ok",
+   "passages": 25,
+   "tokens": 4459,
+   "pool_ms": 116,
+   "dm_ms": 448,
+   "waited_s": 0.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_law_causality",
+   "status": "ok",
+   "passages": 38,
+   "tokens": 9653,
+   "pool_ms": 156,
+   "dm_ms": 345,
+   "waited_s": 0.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_marika_origin",
+   "status": "ok",
+   "passages": 25,
+   "tokens": 7205,
+   "pool_ms": 140,
+   "dm_ms": 316,
+   "waited_s": 0.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_nagakiba",
+   "status": "ok",
+   "passages": 61,
+   "tokens": 17927,
+   "pool_ms": 131,
+   "dm_ms": 494,
+   "waited_s": 58.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_scadutree_shadow_keep",
+   "status": "ok",
+   "passages": 40,
+   "tokens": 14411,
+   "pool_ms": 232,
+   "dm_ms": 398,
+   "waited_s": 2.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_savage_lion",
+   "status": "ok",
+   "passages": 42,
+   "tokens": 10230,
+   "pool_ms": 139,
+   "dm_ms": 424,
+   "waited_s": 58.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_unalloyed_needle",
+   "status": "ok",
+   "passages": 55,
+   "tokens": 14511,
+   "pool_ms": 126,
+   "dm_ms": 384,
+   "waited_s": 0.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_deeproot",
+   "status": "ok",
+   "passages": 43,
+   "tokens": 12067,
+   "pool_ms": 122,
+   "dm_ms": 352,
+   "waited_s": 2.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_dung_eater",
+   "status": "ok",
+   "passages": 43,
+   "tokens": 14263,
+   "pool_ms": 127,
+   "dm_ms": 374,
+   "waited_s": 58.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_albinaurics",
+   "status": "ok",
+   "passages": 40,
+   "tokens": 9317,
+   "pool_ms": 364,
+   "dm_ms": 451,
+   "waited_s": 0.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_godwyn_killed",
+   "status": "ok",
+   "passages": 31,
+   "tokens": 7986,
+   "pool_ms": 114,
+   "dm_ms": 297,
+   "waited_s": 2.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_land_of_shadow",
+   "status": "ok",
+   "passages": 66,
+   "tokens": 19118,
+   "pool_ms": 154,
+   "dm_ms": 399,
+   "waited_s": 58.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_nokron_nokstella",
+   "status": "ok",
+   "passages": 53,
+   "tokens": 14018,
+   "pool_ms": 155,
+   "dm_ms": 446,
+   "waited_s": 2.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_ranni_godwyn",
+   "status": "ok",
+   "passages": 27,
+   "tokens": 9955,
+   "pool_ms": 194,
+   "dm_ms": 447,
+   "waited_s": 58.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_count_incantations",
+   "status": "ok",
+   "passages": 40,
+   "tokens": 9533,
+   "pool_ms": 144,
+   "dm_ms": 452,
+   "waited_s": 0.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_after_rennala",
+   "status": "ok",
+   "passages": 22,
+   "tokens": 6646,
+   "pool_ms": 151,
+   "dm_ms": 484,
+   "waited_s": 2.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_leyndell_level",
+   "status": "ok",
+   "passages": 34,
+   "tokens": 10455,
+   "pool_ms": 152,
+   "dm_ms": 550,
+   "waited_s": 0.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_heaviest_armor_set",
+   "status": "ok",
+   "passages": 40,
+   "tokens": 7827,
+   "pool_ms": 221,
+   "dm_ms": 343,
+   "waited_s": 56.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_dlc_access_level",
+   "status": "ok",
+   "passages": 69,
+   "tokens": 20887,
+   "pool_ms": 170,
+   "dm_ms": 471,
+   "waited_s": 4.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_legendary_armaments",
+   "status": "ok",
+   "passages": 36,
+   "tokens": 11514,
+   "pool_ms": 118,
+   "dm_ms": 563,
+   "waited_s": 56.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_messmer_weakness",
+   "status": "ok",
+   "passages": 46,
+   "tokens": 9862,
+   "pool_ms": 124,
+   "dm_ms": 363,
+   "waited_s": 4.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_somber9_locations",
+   "status": "ok",
+   "passages": 19,
+   "tokens": 7083,
+   "pool_ms": 122,
+   "dm_ms": 435,
+   "waited_s": 0.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_radagon_marika",
+   "status": "ok",
+   "passages": 34,
+   "tokens": 10526,
+   "pool_ms": 248,
+   "dm_ms": 319,
+   "waited_s": 0.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_scarlet_rot",
+   "status": "ok",
+   "passages": 33,
+   "tokens": 7516,
+   "pool_ms": 207,
+   "dm_ms": 383,
+   "waited_s": 54.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_radahn_level",
+   "status": "ok",
+   "passages": 16,
+   "tokens": 5507,
+   "pool_ms": 136,
+   "dm_ms": 349,
+   "waited_s": 4.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_malenia_weakness",
+   "status": "ok",
+   "passages": 31,
+   "tokens": 10738,
+   "pool_ms": 259,
+   "dm_ms": 332,
+   "waited_s": 0.0,
+   "missing": 0
+  },
+  {
+   "qid": "user_best_str_weapons",
+   "status": "ok",
+   "passages": 71,
+   "tokens": 14171,
+   "pool_ms": 119,
+   "dm_ms": 361,
+   "waited_s": 0.0,
+   "missing": 0
+  }
+ ]
+}

@@ -14,7 +14,7 @@ def words(text: str) -> int:
     return len(text.split())
 
 
-def no_tags(raw_text: str, page_url: str) -> list[str]:
+def no_tags(raw_text: str, page_url: str, section: str) -> list[str]:
     return []
 
 
@@ -188,13 +188,26 @@ def test_repeated_block_in_a_section_is_dropped():
 def test_tagger_sees_raw_text_not_prefix():
     calls = []
 
-    def tag(raw_text: str, page_url: str) -> list[str]:
+    def tag(raw_text: str, page_url: str, section: str) -> list[str]:
         calls.append((raw_text, page_url))
         return ["Moonveil", "Caelid"]
 
     chunks = chunks_of(page([Section([], [para("In Caelid.")])]), tag=tag)
     assert calls == [(c.raw_text, URL) for c in chunks]
     assert all(c.entities == ["Moonveil", "Caelid"] for c in chunks)
+
+
+def test_tag_gets_the_section_label():
+    seen = []
+
+    def tag(raw_text: str, page_url: str, section: str) -> list[str]:
+        seen.append(section)
+        return []
+
+    p = page([Section([], [para("Intro.")]), Section(["Lore", "Goldmask"], [para("He reads.")])])
+    chunks = chunks_of(p, tag=tag)
+    assert seen == [c.section_heading for c in chunks]
+    assert seen == ["Overview", "Lore › Goldmask"]
 
 
 def test_long_table_splits_into_pieces_under_the_same_heading():
