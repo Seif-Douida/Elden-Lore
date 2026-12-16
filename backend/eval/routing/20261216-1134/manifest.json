@@ -1,0 +1,55 @@
+{
+ "created": "2026-12-16T11:34:23+00:00",
+ "question_set": {
+  "name": "holdout1",
+  "path": "backend/eval/sets/holdout1.json",
+  "sha256": "9ac476f268ce5181c96a7ffad6591b570e78773d261fa195bc1474717e7fe404",
+  "n": 40
+ },
+ "pace_s": 5.0,
+ "router": {
+  "tier_order": [
+   "gemini-3.5-flash-lite"
+  ],
+  "deadline_s": 20.0,
+  "retries": 3,
+  "retry_wait_s": 65.0
+ },
+ "gazetteer": {
+  "path": "data_pipeline/data/builds/m7a_20261215/gazetteer.json",
+  "sha256": "1bdd829e94f57840a42d544f2060283ee18cd66db2f6e069057d81b457177500"
+ },
+ "note": "v6 holdout routing (preregistration-v6.md): production router code, prompts, entity resolver and Call 2 with the saved v2 routing's settings (gemini-3.5-flash-lite only, 20 s deadline, a failed call retried up to 3 times 65 s apart); entities resolve against the shipping gazetteer of build m7a_20261215.",
+ "system": {
+  "git": {
+   "sha": "13b808860ade380032c7307ca18e79813293e456",
+   "branch": "feat/m7a-search",
+   "system_dirty": false,
+   "dirty_paths": []
+  },
+  "corpus": {
+   "error": "AttributeError",
+   "published_snapshot_sha256": "818cba92328f9e5af430e54447e2c385e4383637a8eb839a7c990c81d9122f45"
+  },
+  "embedder": {
+   "model": "BAAI/bge-base-en-v1.5",
+   "revision": "a5beb1e3e68b9ab74eb54cfd186867f64f240e1a"
+  },
+  "llm": {
+   "tiers": [
+    "gen:gemini-3.5-flash-lite",
+    "gen:gemini-3.1-flash-lite",
+    "gen:gemini-2.5-flash-lite",
+    "gen:gemini-2.5-flash",
+    "gen:gemma-4-26b-a4b-it",
+    "gen:gemma-4-31b-it",
+    "router:gemini-3.5-flash-lite",
+    "call2:gemini-decision-1"
+   ]
+  },
+  "machine": {
+   "platform": "Windows-10-10.0.19045-SP0",
+   "python": "3.12.12"
+  }
+ }
+}

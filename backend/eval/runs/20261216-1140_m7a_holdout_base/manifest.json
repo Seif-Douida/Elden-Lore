@@ -1,0 +1,65 @@
+{
+ "kind": "retrieval-v2",
+ "label": "m7a_holdout_base",
+ "created": "2026-12-16T11:40:59+00:00",
+ "question_set": {
+  "path": "backend/eval/sets/holdout1.json",
+  "sha256": "9ac476f268ce5181c96a7ffad6591b570e78773d261fa195bc1474717e7fe404",
+  "n": 38,
+  "split": null
+ },
+ "routing": {
+  "path": "backend/eval/routing/20261216-1134/decisions.jsonl",
+  "sha256": "e0f520057c3dd340f853ed9e705ba85c14f87b34fd4fa433376f7dcdae3bf859",
+  "repeat": 1
+ },
+ "units": {
+  "payloads": "data_pipeline/data/embeddings_v2/payloads.jsonl",
+  "payloads_sha256": "2a6b322dc6d8214a4ae2d24b718f425d75e0d15b02a9270aec6c255e5db6a6d1",
+  "chunks": 39473,
+  "sections": 33877,
+  "units": 24206
+ },
+ "depth": 20,
+ "reranker": null,
+ "arms": null,
+ "rerankers": {},
+ "graph": null,
+ "system": {
+  "git": {
+   "sha": "13b808860ade380032c7307ca18e79813293e456",
+   "branch": "feat/m7a-search",
+   "system_dirty": false,
+   "dirty_paths": []
+  },
+  "corpus": {
+   "collection": "elden_ring",
+   "points": 39473,
+   "published_snapshot_sha256": "818cba92328f9e5af430e54447e2c385e4383637a8eb839a7c990c81d9122f45"
+  },
+  "embedder": {
+   "model": "BAAI/bge-base-en-v1.5",
+   "revision": "a5beb1e3e68b9ab74eb54cfd186867f64f240e1a"
+  },
+  "llm": {
+   "tiers": [
+    "gen:gemini-3.5-flash-lite",
+    "gen:gemini-3.1-flash-lite",
+    "gen:gemini-2.5-flash-lite",
+    "gen:gemini-2.5-flash",
+    "gen:gemma-4-26b-a4b-it",
+    "gen:gemma-4-31b-it",
+    "router:gemini-3.5-flash-lite",
+    "router:gemini-3.1-flash-lite",
+    "router:gemini-2.5-flash-lite",
+    "router:gemma-4-26b-a4b-it",
+    "router:gemma-4-31b-it",
+    "call2:gemini-decision-1"
+   ]
+  },
+  "machine": {
+   "platform": "Windows-10-10.0.19045-SP0",
+   "python": "3.12.12"
+  }
+ }
+}
