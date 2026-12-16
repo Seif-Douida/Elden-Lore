@@ -49,6 +49,7 @@ PREREG_FILES = (
     "backend/eval/preregistration-v3.md",  # v3: changes after G failed
     "backend/eval/preregistration-v4.md",  # v4: the M4 corpus under rule C
     "backend/eval/preregistration-v5.md",  # v5: the M4c corpus, rule C + test gate
+    "backend/eval/preregistration-v6.md",  # v6: M7a on the holdout, holdout rule + test gate
 )
 LEDGER = EVAL_DIR / "retrieval_ledger.jsonl"
 KS = (5, 8)

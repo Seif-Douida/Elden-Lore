@@ -64,6 +64,7 @@ def test_preregistration_commits_name_each_file():
         "preregistration-v3.md",
         "preregistration-v4.md",
         "preregistration-v5.md",
+        "preregistration-v6.md",
     ]
 
     def git(*args):
@@ -78,6 +79,7 @@ def test_preregistration_commits_name_each_file():
         "preregistration-v3.md": "sha-v3.md",
         "preregistration-v4.md": "sha-v4.md",
         "preregistration-v5.md": "sha-v5.md",
+        "preregistration-v6.md": "sha-v6.md",
     }
 
 

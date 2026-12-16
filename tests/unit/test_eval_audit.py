@@ -318,3 +318,119 @@ def test_the_report_reads_labels_from_several_qrels_files(tmp_path, capsys):
     )
     assert audit.main(["--qrels", str(a), "--qrels", str(b), "--out", str(out), "--report"]) == 0
     assert json.loads(capsys.readouterr().out)["n"] == 2
+
+
+# ── v6: two runs, two corpora (the holdout audit) ────────────────────────────
+
+PASSAGE = {"id": "q1", "question": "Where?", "kind": "passage"}
+
+
+def _lists(qid, arm, units):
+    return {"qid": qid, "lists": {arm: list(units)}}
+
+
+def test_discordant_pairs_are_the_units_in_exactly_one_top_8():
+    from eval.audit import discordant_pairs
+
+    base = [_lists("q1", "boost_actual", ["a", "b", "c", *[f"x{i}" for i in range(5)], "late"])]
+    new = [_lists("q1", "rr", ["b", "c", "d", *[f"x{i}" for i in range(5)], "a"])]
+    pairs = discordant_pairs(base, "boost_actual", new, "rr", {"q1": PASSAGE})
+    # "a" is 9th in the new list and "late" 9th in the base list: neither is in that top 8
+    assert pairs == {("q1", "a"): "base", ("q1", "d"): "new"}
+
+
+def test_discordant_pairs_skip_other_questions_and_read_the_named_arms():
+    from eval.audit import discordant_pairs
+
+    questions = {
+        "q1": PASSAGE,
+        "r1": {"id": "r1", "question": "List?", "kind": "roster"},
+        "q2": {**PASSAGE, "id": "q2"},
+    }
+    base = [
+        {"qid": "q1", "lists": {"boost_actual": ["a"], "rr": ["z"]}},
+        _lists("r1", "boost_actual", ["a"]),
+        _lists("q2", "boost_actual", ["a"]),  # q2 is in the base run only
+    ]
+    new = [_lists("q1", "rr", ["b"]), _lists("r1", "rr", ["b"])]
+    pairs = discordant_pairs(base, "boost_actual", new, "rr", questions)
+    assert pairs == {("q1", "a"): "base", ("q1", "b"): "new"}
+
+
+def test_the_sample_is_seeded():
+    rows = qrels(30, 30, 30)
+    allowed = {(r["qid"], r["unit"]) for r in rows}
+    assert sample(rows, n=12, seed=7, only=allowed) == sample(rows, n=12, seed=7, only=allowed)
+    assert sample(rows, n=12, seed=7, only=allowed) != sample(rows, n=12, seed=8, only=allowed)
+
+
+def test_cli_two_runs_draw_discordant_pairs_and_show_each_from_its_own_corpus(
+    tmp_path, monkeypatch, capsys
+):
+    """A pair is rendered from the corpus of the run that listed it: the new run's unit also
+    exists in the base corpus with older text, and the screen shows the new corpus' text."""
+    from eval import audit
+
+    def payloads(name, rows):
+        path = tmp_path / name
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        return path, build_units(rows)
+
+    row = lambda url, text: {"url": url, "section_heading": "S", "raw_text": text, "title": "T"}  # noqa: E731
+    base_p, base_u = payloads(
+        "base.jsonl",
+        [
+            row("https://w/old", "base only text"),
+            row("https://w/both", "shared"),
+            row("https://w/new", "stale base text"),
+        ],
+    )
+    new_p, new_u = payloads(
+        "new.jsonl", [row("https://w/both", "shared"), row("https://w/new", "fresh new text")]
+    )
+    old_id, both_id = base_u.unit_of("https://w/old", "S"), base_u.unit_of("https://w/both", "S")
+    new_id = new_u.unit_of("https://w/new", "S")
+    base_lists = tmp_path / "base_lists.jsonl"
+    base_lists.write_text(json.dumps(_lists("q1", "boost_actual", [old_id, both_id])) + "\n")
+    new_lists = tmp_path / "new_lists.jsonl"
+    new_lists.write_text(json.dumps(_lists("q1", "rr", [both_id, new_id])) + "\n")
+    labels = tmp_path / "holdout1.jsonl"
+    labels.write_text(
+        "".join(
+            json.dumps(label("q1", u, g)) + "\n"
+            for u, g in ((old_id, 0), (both_id, 2), (new_id, 1))
+        ),
+        encoding="utf-8",
+    )
+    qset = tmp_path / "holdout.json"
+    qset.write_text(json.dumps({"questions": [PASSAGE]}), encoding="utf-8")
+    answers = iter(["1", "q"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(answers))
+    argv = ["--qrels", str(labels), "--set", str(qset), "--seed", "5"]
+    argv += ["--base-lists", str(base_lists), "--base-payloads", str(base_p)]
+    argv += ["--new-lists", str(new_lists), "--new-arm", "rr", "--new-payloads", str(new_p)]
+    argv += ["--out", str(tmp_path / "holdout1_audit.jsonl")]
+    assert audit.main(argv) == 0
+
+    out = capsys.readouterr().out
+    assert "==== 1 / 2 " in out and "==== 2 / 2 " in out
+    assert "base only text" in out and "fresh new text" in out
+    assert "stale base text" not in out and "shared" not in out
+    expected = sample(
+        [label("q1", u, g) for u, g in ((old_id, 0), (both_id, 2), (new_id, 1))],
+        n=100,
+        seed=5,
+        only={("q1", old_id), ("q1", new_id)},
+    )
+    saved = [
+        json.loads(line) for line in (tmp_path / "holdout1_audit.jsonl").read_text().splitlines()
+    ]
+    assert [(r["qid"], r["unit"]) for r in saved] == expected[:1]
+
+
+def test_cli_two_runs_need_both_lists_and_payloads(tmp_path, capsys):
+    from eval import audit
+
+    argv = ["--base-lists", str(tmp_path / "b.jsonl"), "--out", str(tmp_path / "a.jsonl")]
+    assert audit.main(argv) == 2
+    assert "--new-lists" in capsys.readouterr().out

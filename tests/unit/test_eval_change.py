@@ -297,3 +297,210 @@ def test_test_gate_lists_unpaired_and_none_questions():
     assert res["metrics"]["recall@8"]["n"] == 18
     assert res["metrics"]["ndcg@8"]["n"] == 19
     assert res["unpaired"] == ["q0"]
+
+
+# ── named arms (M7a: the new run's arm is the reranked list) ─────────────────
+
+NEW_ARM = "rr_fu40_dmyes_p0_actual"
+
+
+def renamed(rows_, arm):
+    """The same rows with their boost_actual metrics under another arm's name."""
+    return [{**r, "metrics": {arm: r["metrics"]["boost_actual"]}} for r in rows_]
+
+
+def test_rule_c_and_the_test_gate_read_the_named_arms():
+    new = shifted(lambda i: 0.01, lambda i: 0.03)
+    res = rule_c(rows(BASE), renamed(rows(new), NEW_ARM), n_boot=500, new_arm=NEW_ARM)
+    assert res["pass"] is True
+    assert res["arms"] == {"base": "boost_actual", "new": NEW_ARM}
+    assert res["metrics"]["ndcg@8"]["diff"] == pytest.approx(0.03)
+
+    worse = shifted(lambda i: -0.1, lambda i: -0.1)
+    test_new = renamed(rows(worse, split="test"), NEW_ARM)
+    res = gate(rows(BASE, split="test"), test_new, n_boot=500, new_arm=NEW_ARM)
+    assert res["arms"] == {"base": "boost_actual", "new": NEW_ARM}
+    assert res["checks"]["not_worse"] is False
+
+
+# ── v6: the holdout rule ─────────────────────────────────────────────────────
+
+
+def holdout_rows(values, arm="boost_actual", judged=1.0, kind="passage"):
+    """Metrics rows of holdout questions (every holdout question is `test`)."""
+    return [
+        {**r, "kind": kind, "metrics": {arm: r["metrics"]["boost_actual"]}}
+        for r in rows(values, judged=judged, split="test")
+    ]
+
+
+def _holdout(new, judged=1.0, extra_base=(), extra_new=()):
+    from eval.change import holdout_rule
+
+    return holdout_rule(
+        holdout_rows(BASE) + list(extra_base),
+        holdout_rows(new, NEW_ARM, judged=judged) + list(extra_new),
+        "boost_actual",
+        NEW_ARM,
+        n_boot=500,
+    )
+
+
+def test_holdout_rule_passes_on_a_significant_ndcg_gain():
+    res = _holdout(shifted(lambda i: 0.0, lambda i: 0.05))
+    assert res["population"] == "holdout|passage"
+    assert res["arms"] == {"base": "boost_actual", "new": NEW_ARM}
+    assert res["checks"] == {"gain": True, "recall_not_worse": True, "judged": True}
+    assert res["metrics"]["ndcg@8"]["lo"] > 0
+    assert res["pass"] is True
+
+
+def test_holdout_rule_fails_when_the_gain_is_not_significant():
+    # +0.01 on average, but noisily: the CI reaches below 0
+    res = _holdout(shifted(lambda i: 0.0, lambda i: 0.20 if i % 2 else -0.18))
+    assert res["metrics"]["ndcg@8"]["diff"] == pytest.approx(0.01)
+    assert res["metrics"]["ndcg@8"]["lo"] <= 0
+    assert res["checks"]["gain"] is False
+    assert res["pass"] is False
+
+
+def test_holdout_rule_fails_when_recall_is_significantly_worse():
+    res = _holdout(shifted(lambda i: -0.05, lambda i: 0.05))
+    assert res["metrics"]["recall@8"]["hi"] < 0
+    assert res["checks"] == {"gain": True, "recall_not_worse": False, "judged": True}
+    assert res["pass"] is False
+
+
+def test_holdout_rule_fails_below_judged_0_95():
+    res = _holdout(shifted(lambda i: 0.0, lambda i: 0.05), judged=0.94)
+    assert res["judged"]["new"] == pytest.approx(0.94)
+    assert res["checks"]["judged"] is False
+    assert res["pass"] is False
+
+
+def test_holdout_rule_reads_only_the_named_arms_and_passage_questions():
+    new = holdout_rows(shifted(lambda i: 0.0, lambda i: 0.05), NEW_ARM)
+    for r in new:  # the new run's production arm is worse: reading it would fail the rule
+        r["metrics"]["boost_actual"] = {"recall@8": 0.0, "ndcg@8": 0.0, "judged@8": 1.0}
+    roster_base = holdout_rows({"r1": (1.0, 1.0)}, kind="roster")
+    roster_new = holdout_rows({"r1": (0.0, 0.0)}, NEW_ARM, kind="roster")
+    from eval.change import holdout_rule
+
+    res = holdout_rule(
+        holdout_rows(BASE) + roster_base, new + roster_new, "boost_actual", NEW_ARM, n_boot=500
+    )
+    assert res["metrics"]["ndcg@8"]["n"] == 20
+    assert res["pass"] is True
+
+
+def _run(path, qids, arm, ranked, manifest):
+    path.mkdir()
+    _jsonl(path / "lists.jsonl", [{"qid": q, "lists": {arm: list(ranked)}} for q in qids])
+    (path / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return path
+
+
+def _v6_args(tmp_path, new_holdout=("good", "new"), new_test=("good", "new")):
+    """Holdout runs (h0-h3) and v2 `test` runs (t0-t3): base lists boost_actual (old, good),
+    new lists the reranked arm. Each pair has its own set, labels and manifests."""
+    args = []
+    for name, prefix, new_ranked in (("holdout", "h", new_holdout), ("test", "t", new_test)):
+        qids = [f"{prefix}{i}" for i in range(4)]
+        questions = [
+            {"id": q, "question": "?", "split": "test", "kind": "passage", "gold": {}} for q in qids
+        ]
+        qset = tmp_path / f"{name}_set.json"
+        qset.write_text(json.dumps({"questions": questions}), encoding="utf-8")
+        manifest = copy.deepcopy(MANIFEST)
+        manifest["routing"]["sha256"] = f"routing-{name}"
+        base = _run(tmp_path / f"{name}_base", qids, "boost_actual", ("old", "good"), manifest)
+        new = _run(tmp_path / f"{name}_new", qids, NEW_ARM, new_ranked, manifest)
+        labels = _jsonl(
+            tmp_path / f"{name}_qrels.jsonl",
+            [
+                {"qid": q, "unit": u, "grade": g, "source": "grader"}
+                for q in qids
+                for u, g in (("old", 0), ("good", 2), ("new", 1))
+            ],
+        )
+        if name == "holdout":
+            args += ["--base", str(base), "--new", str(new), "--set", str(qset)]
+            args += ["--qrels", str(labels)]
+        else:
+            args += ["--test-base", str(base), "--test-new", str(new), "--test-set", str(qset)]
+            args += ["--test-qrels", str(labels)]
+    return [*args, "--holdout", "--new-arm", NEW_ARM]
+
+
+def test_cli_holdout_gives_the_v6_verdict(tmp_path, monkeypatch):
+    from eval import change, score
+
+    monkeypatch.setattr(score, "_git", _clean_git)
+    out = tmp_path / "change"
+    assert change.main([*_v6_args(tmp_path), "--out", str(out)]) == 0
+
+    result = json.loads((out / "change.json").read_text(encoding="utf-8"))
+    assert result["seed"] == change.V6_SEED
+    assert result["holdout"]["arms"] == {"base": "boost_actual", "new": NEW_ARM}
+    assert result["holdout"]["metrics"]["ndcg@8"]["n"] == 4
+    assert result["test_gate"]["population"] == "test|passage"
+    assert result["holdout"]["pass"] is True and result["test_gate"]["pass"] is True
+    assert result["verdict"] == {"rule": "v6", "pass": True}
+    assert "rule_c" not in result
+    assert result["inputs"]["test_routing"]["sha256"] == "routing-test"
+    text = (out / "change.md").read_text(encoding="utf-8")
+    assert "## Holdout rule (v6)" in text and "## Test gate (v6)" in text
+    assert "**v6: pass**" in text
+
+
+def test_cli_v6_fails_when_only_the_test_gate_fails(tmp_path, monkeypatch):
+    from eval import change, score
+
+    monkeypatch.setattr(score, "_git", _clean_git)
+    out = tmp_path / "change"
+    argv = _v6_args(tmp_path, new_test=("new", "old"))
+    assert change.main([*argv, "--out", str(out)]) == 0
+
+    result = json.loads((out / "change.json").read_text(encoding="utf-8"))
+    assert result["holdout"]["pass"] is True
+    assert result["test_gate"]["pass"] is False
+    assert result["verdict"] == {"rule": "v6", "pass": False}
+    assert "**v6: fail**" in (out / "change.md").read_text(encoding="utf-8")
+
+
+def test_cli_holdout_needs_the_test_runs(tmp_path, monkeypatch, capsys):
+    from eval import change, score
+
+    monkeypatch.setattr(score, "_git", _clean_git)
+    argv = _v6_args(tmp_path)
+    cut = argv.index("--test-base")
+    out = tmp_path / "change"
+    assert change.main([*argv[:cut], *argv[cut + 2 :], "--out", str(out)]) == 2
+    assert "--test-base" in capsys.readouterr().out
+    assert not out.exists()
+
+
+def test_cli_holdout_reports_the_maintainers_audit_read_out(tmp_path, monkeypatch):
+    """Reported only: with the maintainer's answers, the read-out (agreement, bias, corrected
+    gain) goes into the result; grader-only leaves it out."""
+    from eval import change, score
+
+    monkeypatch.setattr(score, "_git", _clean_git)
+    audit = _jsonl(
+        tmp_path / "holdout1_audit.jsonl",
+        [{"qid": f"h{i}", "unit": u, "grade": 1} for i in range(4) for u in ("old", "new")],
+    )
+    out = tmp_path / "change"
+    assert change.main([*_v6_args(tmp_path), "--audit", str(audit), "--out", str(out)]) == 0
+    readout = json.loads((out / "change.json").read_text(encoding="utf-8"))["audit_readout"]
+    assert readout["n"] == 8
+    assert readout["pairs"] == {"promoted": 4, "demoted": 4}
+    assert set(readout["corrected"]) == {"point", "lo", "hi"}
+    assert "kappa" in readout["agreement"]
+    assert "Maintainer's audit (reported only)" in (out / "change.md").read_text(encoding="utf-8")
+
+    out2 = tmp_path / "change2"
+    (tmp_path / "x").mkdir()
+    argv = [*_v6_args(tmp_path / "x"), "--audit", str(audit), "--grader-only", "--out", str(out2)]
+    assert change.main(argv) == 0
+    assert "audit_readout" not in json.loads((out2 / "change.json").read_text(encoding="utf-8"))
