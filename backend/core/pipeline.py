@@ -12,7 +12,7 @@ Rules (decided from stress-test evidence):
   - boosts → all four (section, breadcrumb, chunktype, diversity) whenever the
     router supplies an intent; diversity-only when it doesn't.
   - needs_retrieval == False → short-circuit, return no chunks (greetings).
-  - M7a rerank mode (SearchConfig.rerank, env RERANK_ENABLED, default off): the pool is
+  - M7a rerank mode (SearchConfig.rerank; serving default on, RERANK_ENABLED=0 = off): the pool is
     production's filtered search plus an unfiltered search (and, in the eval, the
     link-graph neighbourhood of the routed entity), duplicate texts dropped keeping the
     filtered copy; a reranker orders it and it is cut to k. The served reranker is the
@@ -199,13 +199,15 @@ class PipelineResult:
 
 # ── M7a: rerank mode ──────────────────────────────────────────────────────────
 
-_TRUE = {"1", "true", "yes", "on"}
+_FALSE = {"0", "false", "no", "off"}
 DM_MODEL = "dmyes"  # the decision model's yes/no question (serving addendum 2026-12-14)
 
 
 @dataclass(frozen=True)
 class SearchConfig:
-    """How the candidate pool is built and ordered. rerank=False is today's search."""
+    """How the candidate pool is built and ordered. rerank=False is the boost order. The field
+    defaults are the eval's starting point; from_env is serving's (rerank on, the decision
+    model, unless RERANK_ENABLED=0)."""
 
     rerank: bool = False
     pool_n: int = 40  # candidates per source
@@ -220,9 +222,10 @@ class SearchConfig:
     @classmethod
     def from_env(cls) -> SearchConfig:
         return cls(
-            rerank=os.getenv("RERANK_ENABLED", "").strip().lower() in _TRUE,
+            # On unless switched off (M7a Task 10): RERANK_ENABLED=0 is the kill switch.
+            rerank=os.getenv("RERANK_ENABLED", "").strip().lower() not in _FALSE,
             pool_n=int(os.getenv("RERANK_POOL_N") or 40),
-            model=os.getenv("RERANK_MODEL") or "minilm6",
+            model=os.getenv("RERANK_MODEL") or DM_MODEL,
             timeout_ms=int(os.getenv("RERANK_TIMEOUT_MS") or 2000),
             threads=int(os.getenv("RERANK_THREADS") or 0) or None,
             tpm=int(os.getenv("RERANK_TPM") or DEFAULT_TPM),

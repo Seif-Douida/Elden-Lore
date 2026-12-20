@@ -393,12 +393,22 @@ def titles(chunks):
     return [c.title for c in chunks]
 
 
-def test_search_config_from_env_defaults_off(monkeypatch):
+def test_search_config_from_env_defaults_on(monkeypatch):
+    # M7a Task 10: the decision model reranks by default; RERANK_ENABLED=0 is the kill switch.
     for name in ("RERANK_ENABLED", "RERANK_POOL_N", "RERANK_MODEL", "RERANK_TIMEOUT_MS"):
         monkeypatch.delenv(name, raising=False)
     cfg = SearchConfig.from_env()
-    assert cfg.rerank is False and cfg.pool_n == 40 and cfg.model == "minilm6"
+    assert cfg.rerank is True and cfg.pool_n == 40 and cfg.model == "dmyes"
     assert cfg.timeout_ms == 2000 and cfg.unfiltered is True and cfg.graph is False
+
+
+@pytest.mark.parametrize("value", ["0", "false", "OFF", " no "])
+def test_rerank_enabled_zero_is_the_kill_switch(monkeypatch, value):
+    monkeypatch.setenv("RERANK_ENABLED", value)
+    assert SearchConfig.from_env().rerank is False
+
+
+def test_search_config_from_env_reads_every_setting(monkeypatch):
     monkeypatch.setenv("RERANK_ENABLED", "1")
     monkeypatch.setenv("RERANK_POOL_N", "20")
     monkeypatch.setenv("RERANK_MODEL", "minilm12")

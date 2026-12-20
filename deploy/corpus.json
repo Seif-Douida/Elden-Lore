@@ -1,16 +1,16 @@
 {
-  "collection": "elden_ring",
+  "collection": "elden_ring_m7a_20261220",
   "alias": "elden_ring_live",
-  "points": 39473,
+  "points": 41876,
   "vector_size": 768,
   "distance": "Cosine",
   "embedder": "BAAI/bge-base-en-v1.5 (sentence-transformers, GPU)",
-  "source": "data_pipeline/data/embeddings_v2 (Fextralife wiki scrape of 2026-07-10)",
+  "source": "data_pipeline/data/builds/m7a_20261220 (build_corpus.py, from the cached Fextralife wiki pages)",
   "snapshot": {
-    "file": "elden_ring-embeddings_v2.snapshot",
-    "bytes": 242928640,
-    "sha256": "818cba92328f9e5af430e54447e2c385e4383637a8eb839a7c990c81d9122f45",
+    "file": "elden_ring_m7a_20261220.snapshot",
+    "bytes": 236124160,
+    "sha256": "9319e49a64e596cc5100d3f8d20bb216c9191f3582538aab0098fd5730782e68",
     "qdrant": "1.16.1",
-    "created": "2026-12-01"
+    "created": "2026-12-20"
   }
 }
