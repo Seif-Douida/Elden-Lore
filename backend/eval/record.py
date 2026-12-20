@@ -19,6 +19,9 @@ NO retries added here: what the system fails, the run records as failed. Questio
 Run from backend/:
     uv run python -m eval.record --label baseline
     uv run python -m eval.record --label smoke --limit 2 --pace 0 --no-ledger
+The manifest names the search (SearchConfig from the RERANK_* env, the reranker's state) and
+the gazetteer; --gazetteer resolves entities against another one (M7a gate 5: the shipping
+build's), and each record keeps the pipeline's notes ("rerank fallback: <reason>").
 Keep runs at a similar time of day: provider load changes latency and availability.
 """
 
@@ -104,6 +107,7 @@ def run_one(
         "retrieved": [],
         "roster_count": 0,
         "entity_fallback": None,
+        "notes": [],
         "answer": "",
         "timings": {},
     }
@@ -121,9 +125,11 @@ def run_one(
     rec["retrieved"] = [_chunk_record(i, c) for i, c in enumerate(result.chunks, 1)]
     rec["roster_count"] = len(getattr(result, "roster", []) or [])
     rec["entity_fallback"] = getattr(result, "entity_fallback", None)
+    rec["notes"] = list(getattr(result, "notes", None) or [])  # incl. "rerank fallback: ..."
     timings = {
         "router_ms": result.timings.get("router_ms"),
         "retrieval_ms": result.timings.get("retrieval_ms"),
+        "rerank_ms": result.timings.get("rerank_ms"),
         "pipeline_ms": _ms(t_pipe - t0),
     }
 
@@ -323,6 +329,20 @@ def system_manifest(pipeline) -> dict:
     }
 
 
+def search_manifest(pipeline, gazetteer: Path) -> dict:
+    """How the run searched: the pipeline's SearchConfig, the reranker's state at the start
+    and the gazetteer the router resolved entities against (path + sha256 as git stores it)."""
+    from dataclasses import asdict
+
+    from eval.sections import committed_sha256, repo_relative
+
+    return {
+        "search": asdict(pipeline._search),
+        "reranker": pipeline.reranker_state(),
+        "gazetteer": {"path": repo_relative(gazetteer), "sha256": committed_sha256(gazetteer)},
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Record one evaluation run (standard format).")
     p.add_argument("--label", required=True, help="slug, e.g. baseline, m3c")
@@ -333,12 +353,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--limit", type=int, default=None)
     p.add_argument("--out", type=Path, default=DEFAULT_RUNS)
     p.add_argument("--no-ledger", action="store_true", help="smoke runs: don't add a ledger row")
+    p.add_argument(
+        "--gazetteer", type=Path, help="resolve entities against this gazetteer (M7a gate 5)"
+    )
     args = p.parse_args(argv)
 
+    from core.entity_resolver import GAZETTEER_FILE
     from core.generate import Generator
     from core.pipeline import Pipeline
+    from eval.routing import build_router
 
-    pipeline, generator = Pipeline(), Generator()
+    gazetteer = args.gazetteer or GAZETTEER_FILE
+    pipeline, generator = Pipeline(router=build_router(gazetteer)), Generator()
     run_dir = record_run(
         questions_path=args.set,
         label=args.label,
@@ -350,7 +376,7 @@ def main(argv: list[str] | None = None) -> int:
         k=args.k,
         only={x.strip() for x in args.only.split(",") if x.strip()} or None,
         limit=args.limit,
-        manifest_extra=system_manifest(pipeline),
+        manifest_extra={**system_manifest(pipeline), **search_manifest(pipeline, gazetteer)},
     )
     summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
     print(f"\nrun: {run_dir}")
