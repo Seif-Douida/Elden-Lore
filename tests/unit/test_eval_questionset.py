@@ -99,3 +99,15 @@ def test_check_corpus_flags_unknown_entities_and_groups():
 def test_the_committed_v2_set_is_valid():
     assert Path(SET_V2).exists()
     assert validate(load_set(SET_V2)) == []
+
+
+def test_the_committed_holdout_set_is_valid_and_held_out():
+    """The holdout (written 2026-12-06, before the search milestone's tuning): 40 questions,
+    every one in `test`, none sharing its text with v2."""
+    holdout = load_set(Path(SET_V2).with_name("holdout1.json"))
+    assert validate(holdout) == []
+    questions = holdout["questions"]
+    assert len(questions) == 40
+    assert {x["split"] for x in questions} == {"test"}
+    v2_texts = {x["question"].strip().lower() for x in load_set(SET_V2)["questions"]}
+    assert not {x["question"].strip().lower() for x in questions} & v2_texts

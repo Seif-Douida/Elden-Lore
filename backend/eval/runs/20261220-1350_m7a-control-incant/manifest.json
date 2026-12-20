@@ -1,0 +1,72 @@
+{
+ "run_id": "20261220-1350_m7a-control-incant",
+ "label": "m7a-control-incant",
+ "harness_version": 1,
+ "started_at": "2026-12-20T13:50:13+00:00",
+ "question_set": {
+  "path": "v2.json",
+  "name": "v2",
+  "sha256": "ff168638c8f9341ba8524f7af99995c99e41160143bc28e6a751cb851b5fe6a5",
+  "n": 1,
+  "subset": [
+   "user_count_incantations"
+  ]
+ },
+ "settings": {
+  "k": 8,
+  "pace_s": 30
+ },
+ "git": {
+  "sha": "101dae302e5eeb41849144f9371ca67648f4ab0b",
+  "branch": "feat/m7a-search",
+  "system_dirty": false,
+  "dirty_paths": []
+ },
+ "corpus": {
+  "collection": "elden_ring",
+  "points": 39473,
+  "published_snapshot_sha256": "818cba92328f9e5af430e54447e2c385e4383637a8eb839a7c990c81d9122f45"
+ },
+ "embedder": {
+  "model": "BAAI/bge-base-en-v1.5",
+  "revision": "a5beb1e3e68b9ab74eb54cfd186867f64f240e1a"
+ },
+ "llm": {
+  "tiers": [
+   "gen:gemini-3.5-flash-lite",
+   "gen:gemini-3.1-flash-lite",
+   "gen:gemini-2.5-flash-lite",
+   "gen:gemini-2.5-flash",
+   "gen:gemma-4-26b-a4b-it",
+   "gen:gemma-4-31b-it",
+   "router:gemini-3.5-flash-lite",
+   "router:gemini-3.1-flash-lite",
+   "router:gemini-2.5-flash-lite",
+   "router:gemma-4-26b-a4b-it",
+   "router:gemma-4-31b-it",
+   "call2:gemini-decision-1"
+  ]
+ },
+ "machine": {
+  "platform": "Windows-10-10.0.19045-SP0",
+  "python": "3.12.12"
+ },
+ "search": {
+  "rerank": false,
+  "pool_n": 40,
+  "unfiltered": true,
+  "graph": false,
+  "entity_prior": false,
+  "model": "minilm6",
+  "timeout_ms": 2000,
+  "threads": null,
+  "tpm": 40000
+ },
+ "reranker": "off",
+ "gazetteer": {
+  "path": "backend/core/data/gazetteer.json",
+  "sha256": "5e3f57fdf16d4a3a1447c31888f3729f164fb3c1d5bf09c131b3ad590a751a23"
+ },
+ "finished_at": "2026-12-20T13:50:18+00:00",
+ "duration_s": 4
+}

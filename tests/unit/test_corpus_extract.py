@@ -138,3 +138,34 @@ def test_infobox_values_keep_word_boundaries():
     assert extract_infobox(soup_of(page)) == {
         "Drops": "480,000 Malenia's Great Rune Remembrance of the Rot Goddess"
     }
+
+
+def _piece_table(name: str, wgt: str) -> str:
+    return (
+        f'<table class="wiki_table"><tr><td><a href="/{name.replace(" ", "+")}">{name}</a></td>'
+        f'<td><a href="/Phy">Phy</a> 5.1</td><td>Wgt. {wgt}</td></tr></table>'
+    )
+
+
+def test_set_page_records_each_piece_and_its_weight():
+    """A set page has one table per piece; the old first-cell rule gave the set its
+    helm's weight. Each piece is kept in order (the wiki's own spacing '6 .6' too)."""
+    total = (
+        '<table class="wiki_table"><tr><td><a href="/Phy">Phy</a></td>'
+        "<td>Weight 28.1</td></tr></table>"
+    )
+    body = total + "".join(
+        _piece_table(n, w)
+        for n, w in [("Knight Helm", "5.1"), ("Knight Armor", "11.8"), ("Knight Greaves", "6 .6")]
+    )
+    stats = extract_stats(soup_of(wiki_html("Knight Set", body)))
+    assert stats["pieces"] == [
+        {"name": "Knight Helm", "weight": 5.1},
+        {"name": "Knight Armor", "weight": 11.8},
+        {"name": "Knight Greaves", "weight": 6.6},
+    ]
+
+
+def test_a_single_weight_card_records_no_pieces():
+    body = _piece_table("Moonveil", "6.5")
+    assert "pieces" not in extract_stats(soup_of(wiki_html("Moonveil", body)))

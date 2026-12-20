@@ -443,3 +443,91 @@ def make_embedded_build(root, build_id: str, chunks: list[dict]):
     finally:
         cache.close()
     return out
+
+
+# ── ONNX cross-encoder fakes (core/reranker.py) ──────────────────────────────
+
+
+@dataclass
+class FakePairEncoding:
+    ids: list[int]
+    attention_mask: list[int]
+    type_ids: list[int]
+
+
+class FakePairTokenizer:
+    """Stands in for tokenizers.Tokenizer on (query, passage) pairs. Each pair
+    encodes as [101, len(passage), 102], so a fake session can tell rows apart."""
+
+    def __init__(self, vocab: dict[str, int] | None = None):
+        self.vocab = vocab or {"[PAD]": 0}
+        self.truncation: dict | None = None
+        self.padding: dict | None = None
+        self.batches: list[list[tuple[str, str]]] = []
+
+    def enable_truncation(self, max_length, **kwargs):
+        self.truncation = {"max_length": max_length, **kwargs}
+
+    def enable_padding(self, **kwargs):
+        self.padding = kwargs
+
+    def token_to_id(self, token: str):
+        return self.vocab.get(token)
+
+    def encode_batch(self, pairs):
+        self.batches.append(list(pairs))
+        return [FakePairEncoding([101, len(p), 102], [1, 1, 1], [0, 1, 1]) for _, p in pairs]
+
+
+@dataclass
+class _FakeInput:
+    name: str
+
+
+class FakeOnnxSession:
+    """A cross-encoder session: one logit per row, equal to input_ids[:, 1]."""
+
+    def __init__(self, inputs=("input_ids", "attention_mask", "token_type_ids")):
+        self._inputs = [_FakeInput(n) for n in inputs]
+        self.feeds: list[dict] = []
+
+    def get_inputs(self):
+        return self._inputs
+
+    def run(self, output_names, feeds):
+        import numpy as np
+
+        self.feeds.append(feeds)
+        return [feeds["input_ids"][:, 1:2].astype(np.float32)]
+
+
+class FakeReranker:
+    """Stands in for core.reranker.OnnxReranker. `scores` is a list (returned as is)
+    or a callable (query, passages) -> list; default: the passage length. Records
+    every call; `sleep_s` and `raises` simulate a slow or broken model."""
+
+    def __init__(self, scores=None, raises: Exception | None = None, sleep_s: float = 0.0):
+        from core.reranker import RerankerSpec
+
+        self.spec = RerankerSpec("fake", "fake/reranker", "0" * 40, "onnx/model.onnx", False)
+        self.scores, self.raises, self.sleep_s = scores, raises, sleep_s
+        self.calls: list[tuple[str, list[str]]] = []
+
+    def score(self, query: str, passages: list[str]) -> list[float]:
+        import time
+
+        self.calls.append((query, list(passages)))
+        if self.sleep_s:
+            time.sleep(self.sleep_s)
+        if self.raises is not None:
+            raise self.raises
+        if callable(self.scores):
+            return self.scores(query, passages)
+        if self.scores is not None:
+            return list(self.scores)
+        return [float(len(p)) for p in passages]
+
+
+def title_of(text: str) -> str:
+    """make_chunk's text is '[Title] ...'."""
+    return text[1 : text.index("]")]

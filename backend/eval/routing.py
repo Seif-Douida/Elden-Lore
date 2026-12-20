@@ -11,7 +11,12 @@ decision, so scoring needs no LLM and M4 can be compared on the same decisions.
   uv run python -m eval.routing --limit 3 --out <scratch>             # smoke
 
 Router settings come from env ROUTER_TIER_ORDER / ROUTER_DEADLINE_S (recorded in the
-manifest with --retries, --retry-wait and --note).
+manifest with --retries, --retry-wait and --note). --gazetteer resolves entities against another
+gazetteer (v6: the holdout uses the shipping stack's, from its build); the manifest records the
+gazetteer's path and sha256 either way:
+
+  uv run python -m eval.routing --set eval/sets/holdout1.json
+      --gazetteer ../data_pipeline/data/builds/<id>/gazetteer.json      (one line)
 
 Each line of decisions.jsonl: qid, repeat, started_at, ms (last attempt), attempts,
 retry_errors, decision (every ResolvedDecision field) or null, error or null.
@@ -175,6 +180,45 @@ def record_routing(
     return written
 
 
+def build_router(gazetteer: Path | None = None):
+    """The production router, its entities resolved against `gazetteer` (default: the
+    committed core/data/gazetteer.json)."""
+    from core.entity_resolver import GAZETTEER_FILE, EntityResolver
+    from core.router import Router
+
+    return Router(resolver=EntityResolver(gazetteer or GAZETTEER_FILE))
+
+
+def routing_manifest(
+    doc: dict,
+    set_path: Path,
+    n: int,
+    pace_s: float,
+    router: dict,
+    note: str | None,
+    system: dict,
+    gazetteer: Path,
+) -> dict:
+    """A routing run's manifest: the question set, pacing, router settings, the gazetteer the
+    entities were resolved against (path + sha256) and the system."""
+    from eval.sections import committed_sha256, repo_relative
+
+    return {
+        "created": datetime.now(UTC).isoformat(timespec="seconds"),
+        "question_set": {
+            "name": doc.get("name"),
+            "path": repo_relative(set_path),
+            "sha256": committed_sha256(set_path),
+            "n": n,
+        },
+        "pace_s": pace_s,
+        "router": router,
+        "gazetteer": {"path": repo_relative(gazetteer), "sha256": committed_sha256(gazetteer)},
+        "note": note,
+        "system": system,
+    }
+
+
 # ── router-layer metrics ─────────────────────────────────────────────────────
 
 
@@ -241,7 +285,6 @@ def main(argv: list[str] | None = None) -> int:
 
     from eval.questionset import SET_V2, load_set
     from eval.record import REPO_ROOT, _write_json, system_manifest
-    from eval.sections import committed_sha256
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("--set", type=Path, default=SET_V2)
@@ -254,11 +297,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--retries", type=int, default=0, help="retries of a failed call")
     ap.add_argument("--retry-wait", type=float, default=65.0, help="seconds before a retry")
     ap.add_argument("--note", help="why this run is set up as it is (kept in the manifest)")
+    ap.add_argument("--gazetteer", type=Path, help="resolve entities against this gazetteer")
     args = ap.parse_args(argv)
     sys.stdout.reconfigure(errors="replace")  # Windows consoles can't print every char
 
     load_dotenv(REPO_ROOT / ".env")
-    from core.router import Router
+    from core.entity_resolver import GAZETTEER_FILE
 
     raw = args.set.read_bytes()
     doc = json.loads(raw)
@@ -267,30 +311,24 @@ def main(argv: list[str] | None = None) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = out_dir / "manifest.json"
     if not manifest_path.exists():
+        router = {**router_settings(), "retries": args.retries, "retry_wait_s": args.retry_wait}
         _write_json(
             manifest_path,
-            {
-                "created": datetime.now(UTC).isoformat(timespec="seconds"),
-                "question_set": {
-                    "name": doc.get("name"),
-                    "path": str(args.set.resolve().relative_to(REPO_ROOT)).replace("\\", "/"),
-                    "sha256": committed_sha256(args.set),
-                    "n": len(questions),
-                },
-                "pace_s": args.pace,
-                "router": {
-                    **router_settings(),
-                    "retries": args.retries,
-                    "retry_wait_s": args.retry_wait,
-                },
-                "note": args.note,
-                "system": system_manifest(None),
-            },
+            routing_manifest(
+                doc,
+                args.set,
+                len(questions),
+                args.pace,
+                router,
+                args.note,
+                system_manifest(None),
+                args.gazetteer or GAZETTEER_FILE,
+            ),
         )
     out = out_dir / "decisions.jsonl"
     n = record_routing(
         questions,
-        Router(),
+        build_router(args.gazetteer),
         out,
         repeats=args.repeats,
         pace_s=args.pace,

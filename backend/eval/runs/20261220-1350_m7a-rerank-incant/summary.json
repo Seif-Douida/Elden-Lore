@@ -1,0 +1,82 @@
+{
+ "n": 1,
+ "answered": 1,
+ "answer_rate": 1.0,
+ "errors": {},
+ "latency_ms": {
+  "first_word": {
+   "p50": 5694,
+   "p95": 5694,
+   "n": 1
+  },
+  "total": {
+   "p50": 5912,
+   "p95": 5912,
+   "n": 1
+  },
+  "router": {
+   "p50": 2429,
+   "p95": 2429,
+   "n": 1
+  },
+  "retrieval": {
+   "p50": 91,
+   "p95": 91,
+   "n": 1
+  },
+  "gen_ttft": {
+   "p50": 2546,
+   "p95": 2546,
+   "n": 1
+  }
+ },
+ "router": {
+  "intent_acc": {
+   "value": null,
+   "n": 0
+  },
+  "entity_acc": {
+   "value": null,
+   "n": 0
+  },
+  "call2_rate": 0.0,
+  "when_routed": {
+   "intent_acc": {
+    "value": null,
+    "n": 0
+   },
+   "entity_acc": {
+    "value": null,
+    "n": 0
+   }
+  }
+ },
+ "retrieval_page": {
+  "n": 0,
+  "hit@1": null,
+  "hit@5": null,
+  "hit@8": null,
+  "mrr@8": null,
+  "when_routed": {
+   "n": 0,
+   "hit@1": null,
+   "hit@5": null,
+   "hit@8": null,
+   "mrr@8": null
+  }
+ },
+ "models": {
+  "gemini-3.5-flash-lite": 1
+ },
+ "llm": {
+  "n": 1,
+  "call1": {
+   "gemini-3.5-flash-lite": 1
+  },
+  "call2": {},
+  "gen": {
+   "gemini-3.5-flash-lite": 1
+  },
+  "fallback_rate": 0.0
+ }
+}

@@ -22,6 +22,13 @@ A second corpus (M4): a spot audit of units that exist only in the new corpus
 (<new>/<old> = the two corpora's payloads.jsonl; one line):
   uv run python -m eval.audit --qrels eval/qrels/v2_m4.jsonl --payloads <new>
       --only-new-units <old> --n 60 --out eval/qrels/v2_m4_audit.jsonl
+
+Two runs on two corpora (v6, the holdout): the pairs in exactly one run's top 8, drawn with
+v6's seed; each pair is shown from the corpus of the run that listed it (one line):
+  uv run python -m eval.audit --set eval/sets/holdout1.json --qrels eval/qrels/holdout1.jsonl
+      --base-lists <base run>/lists.jsonl --base-payloads <elden_ring payloads>
+      --new-lists <new run>/lists.jsonl --new-arm rr_fu40_dmyes_p0_actual
+      --new-payloads <final payloads> --seed 20261216 --out eval/qrels/holdout1_audit.jsonl
 """
 
 from __future__ import annotations
@@ -49,15 +56,19 @@ def sample(
     seed: int = SEED,
     exclude: set | frozenset = frozenset(),
     old_units: Container[str] = frozenset(),
+    only: Container[tuple[str, str]] | None = None,
 ) -> list[tuple[str, str]]:
     """(qid, unit) pairs: an equal share of each grader grade where available, the rest
     filled from the others; the result shuffled so the order says nothing about the grade.
     Pairs in `exclude` (shown in an earlier round) and units in `old_units` (the previous
-    corpus, for a spot audit of new units only) are never drawn."""
+    corpus, for a spot audit of new units only) are never drawn; with `only`, nothing outside
+    it is (eval/dm_audit.py: the pairs where two rankings disagree)."""
     groups: dict[int, list[tuple[str, str]]] = {g: [] for g in GRADES}
     for r in rows:
         pair = (r["qid"], r["unit"])
-        if r.get("source") == "grader" and pair not in exclude and r["unit"] not in old_units:
+        if r.get("source") != "grader" or pair in exclude or r["unit"] in old_units:
+            continue
+        if only is None or pair in only:
             groups[r["grade"]].append(pair)
     for g in GRADES:
         groups[g].sort()
@@ -78,9 +89,78 @@ def sample(
     return picked
 
 
+def discordant_pairs(
+    base_rows: list[dict],
+    base_arm: str,
+    new_rows: list[dict],
+    new_arm: str,
+    questions: dict[str, dict],
+    k: int = 8,
+) -> dict[tuple[str, str], str]:
+    """(qid, unit) → "base" or "new": the units in exactly one run's top k, over the passage
+    questions both lists runs cover (the pairs that decide the difference between them)."""
+    new_by_q = {r["qid"]: r for r in new_rows}
+    out: dict[tuple[str, str], str] = {}
+    for r in base_rows:
+        qid = r["qid"]
+        if qid not in new_by_q or questions[qid]["kind"] != "passage":
+            continue
+        base_top = r["lists"][base_arm][:k]
+        new_top = new_by_q[qid]["lists"][new_arm][:k]
+        out |= {(qid, u): "base" for u in base_top if u not in new_top}
+        out |= {(qid, u): "new" for u in new_top if u not in base_top}
+    return out
+
+
+def two_run_draw(
+    qrels_rows: list[dict],
+    base_rows: list[dict],
+    base_arm: str,
+    new_rows: list[dict],
+    new_arm: str,
+    questions: dict[str, dict],
+    n: int = N_AUDIT,
+    seed: int = SEED,
+    exclude: set | frozenset = frozenset(),
+) -> tuple[list[tuple[str, str]], dict[tuple[str, str], str]]:
+    """The audit sample of two runs (stratified by the grader's grade, seeded) and each
+    discordant pair's side, so a pair can be shown from its own run's corpus."""
+    side_of = discordant_pairs(base_rows, base_arm, new_rows, new_arm, questions)
+    return sample(qrels_rows, n=n, seed=seed, exclude=exclude, only=set(side_of)), side_of
+
+
+TWO_RUN_OPTIONS = ("base_lists", "base_payloads", "new_lists", "new_payloads")
+
+
+def add_two_run_options(ap: argparse.ArgumentParser) -> None:
+    """The two-run options (v6), shared by this CLI and the audit app."""
+    ap.add_argument("--base-lists", type=Path, help="v6: the base run's lists.jsonl")
+    ap.add_argument("--base-arm", default="boost_actual")
+    ap.add_argument("--base-payloads", type=Path, help="v6: the base run's corpus")
+    ap.add_argument("--new-lists", type=Path, help="v6: the new run's lists.jsonl")
+    ap.add_argument("--new-arm", default="boost_actual")
+    ap.add_argument("--new-payloads", type=Path, help="v6: the new run's corpus")
+    ap.add_argument("--seed", type=int, default=SEED, help=f"the draw's seed (default {SEED})")
+
+
+def missing_two_run_options(args: argparse.Namespace) -> list[str]:
+    """The two-run options still missing once any of them is given (none: [])."""
+    given = [getattr(args, o) is not None for o in TWO_RUN_OPTIONS]
+    if not any(given):
+        return []
+    return [
+        "--" + o.replace("_", "-") for o, g in zip(TWO_RUN_OPTIONS, given, strict=True) if not g
+    ]
+
+
 def audited(paths) -> set[tuple[str, str]]:
     """Every (qid, unit) shown in the given answer files, skips included."""
     return {(r["qid"], r["unit"]) for p in paths for r in read_jsonl(Path(p))}
+
+
+def load_items(path: Path) -> list[tuple[str, str]]:
+    """A frozen sample (eval/dm_audit.py): its (qid, unit) pairs in the file's order."""
+    return [(q, u) for q, u in json.loads(path.read_text(encoding="utf-8"))["items"]]
 
 
 def passage(unit) -> dict:
@@ -229,7 +309,9 @@ def main(argv: list[str] | None = None) -> int:
     from eval.sections import DEFAULT_PAYLOADS, load_units
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
-    ap.add_argument("--qrels", type=Path, default=QRELS)
+    ap.add_argument(
+        "--qrels", type=Path, action="append", help=f"repeatable (default {QRELS.name})"
+    )
     ap.add_argument("--out", type=Path, default=AUDIT)
     ap.add_argument("--n", type=int, default=N_AUDIT)
     ap.add_argument("--set", type=Path, default=SET_V2)
@@ -246,6 +328,10 @@ def main(argv: list[str] | None = None) -> int:
         metavar="OLD_PAYLOADS",
         help="draw only units absent from this (previous corpus') payloads.jsonl",
     )
+    ap.add_argument(
+        "--items", type=Path, help="a frozen sample (eval/dm_audit.py) instead of a fresh draw"
+    )
+    add_two_run_options(ap)
     ap.add_argument("--report", action="store_true", help="print agreement and exit")
     ap.add_argument(
         "--also",
@@ -257,13 +343,43 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     sys.stdout.reconfigure(errors="replace")
 
-    rows = read_jsonl(args.qrels)
-    if not args.report:
+    missing = missing_two_run_options(args)
+    if missing:
+        print(f"two runs need {', '.join(missing)} as well")
+        return 2
+    rows = [r for p in (args.qrels or [QRELS]) for r in read_jsonl(p)]
+    if not args.report and args.base_lists:
+        questions = {q["id"]: q for q in load_set(args.set)["questions"]}
+        items, side_of = two_run_draw(
+            rows,
+            read_jsonl(args.base_lists),
+            args.base_arm,
+            read_jsonl(args.new_lists),
+            args.new_arm,
+            questions,
+            n=args.n,
+            seed=args.seed,
+            exclude=audited(args.exclude) if args.exclude else frozenset(),
+        )
+        corpora = {
+            "base": load_units(args.base_payloads)[0],
+            "new": load_units(args.new_payloads)[0],
+        }
+        run_audit(
+            items,
+            lambda item, i, n: render(questions[item[0]], corpora[side_of[item]][item[1]], i, n),
+            lambda: input("> "),
+            args.out,
+        )
+    elif not args.report:
         questions = {q["id"]: q for q in load_set(args.set)["questions"]}
         units, _ = load_units(args.payloads)
         old_units = load_units(args.only_new_units)[0] if args.only_new_units else frozenset()
-        exclude = audited(args.exclude or EARLIER_AUDITS)
-        items = sample(rows, n=args.n, exclude=exclude, old_units=old_units)
+        if args.items:
+            items = load_items(args.items)
+        else:
+            exclude = audited(args.exclude or EARLIER_AUDITS)
+            items = sample(rows, n=args.n, exclude=exclude, old_units=old_units)
         run_audit(
             items,
             lambda item, i, n: render(questions[item[0]], units[item[1]], i, n),

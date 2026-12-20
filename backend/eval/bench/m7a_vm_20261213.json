@@ -1,0 +1,64 @@
+{
+ "bench": "m7a-rerank",
+ "version": 1,
+ "started_at": "2026-12-13T21:46:27+00:00",
+ "host": {"machine": "aarch64", "system": "Linux", "cpu_count": 2, "python": "3.12.16"},
+ "sizes": [20, 40, 60, 80, 120, 160],
+ "threads": [2, 4],
+ "repeats": 30,
+ "max_ms": 2400.0,
+ "batch_size": 1,
+ "reference_machine": "AMD64",
+ "results": {
+  "minilm6": {"file": "onnx/model.onnx", "quantized": false, "threads": {
+   "2": {"embedder_load_s": 0.8, "load_s": 0.27, "peak_rss_mb": 699.5, "sizes": {
+    "20": {"n": 30, "p50": 1475.413, "p95": 1962.954, "max": 2155.199},
+    "40": {"n": 5, "p50": 2785.091, "p95": 3913.163, "max": 4132.153}}, "stopped_early_at": 40},
+   "4": {"embedder_load_s": 2.91, "load_s": 0.32, "peak_rss_mb": 700.5, "sizes": {
+    "20": {"n": 5, "p50": 2836.118, "p95": 3390.882, "max": 3439.558}}, "stopped_early_at": 20}}},
+  "minilm6_q8arm": {"file": "onnx/model_qint8_arm64.onnx", "quantized": true, "threads": {
+   "2": {"embedder_load_s": 1.14, "load_s": 0.19, "peak_rss_mb": 624.2, "sizes": {
+    "20": {"n": 30, "p50": 684.177, "p95": 934.057, "max": 994.171},
+    "40": {"n": 30, "p50": 1338.081, "p95": 1637.016, "max": 1834.18},
+    "60": {"n": 30, "p50": 2052.632, "p95": 2382.98, "max": 2857.205},
+    "80": {"n": 5, "p50": 2756.174, "p95": 3004.741, "max": 3060.81}}, "stopped_early_at": 80},
+   "4": {"embedder_load_s": 0.9, "load_s": 0.15, "peak_rss_mb": 626.6, "sizes": {
+    "20": {"n": 30, "p50": 1819.3, "p95": 2376.27, "max": 2462.803},
+    "40": {"n": 5, "p50": 3409.197, "p95": 4694.814, "max": 4941.064}}, "stopped_early_at": 40}}},
+  "minilm12": {"file": "onnx/model.onnx", "quantized": false, "threads": {
+   "2": {"embedder_load_s": 0.82, "load_s": 0.75, "peak_rss_mb": 760.9, "sizes": {
+    "20": {"n": 5, "p50": 2588.243, "p95": 3191.932, "max": 3193.279}}, "stopped_early_at": 20},
+   "4": {"embedder_load_s": 0.94, "load_s": 0.34, "peak_rss_mb": 766.6, "sizes": {
+    "20": {"n": 5, "p50": 5710.719, "p95": 6922.592, "max": 6992.911}}, "stopped_early_at": 20}}},
+  "mxbai_xs": {"file": "onnx/model.onnx", "quantized": false, "threads": {
+   "2": {"embedder_load_s": 0.77, "load_s": 3.1, "peak_rss_mb": 1080.2, "sizes": {
+    "20": {"n": 5, "p50": 3053.028, "p95": 4093.006, "max": 4154.221}}, "stopped_early_at": 20},
+   "4": {"embedder_load_s": 1.05, "load_s": 1.32, "peak_rss_mb": 1080.6, "sizes": {
+    "20": {"n": 5, "p50": 7316.992, "p95": 8554.182, "max": 8650.183}}, "stopped_early_at": 20}}},
+  "mxbai_xs_q": {"file": "onnx/model_quantized.onnx", "quantized": true, "threads": {
+   "2": {"embedder_load_s": 0.82, "load_s": 1.12, "peak_rss_mb": 946.4, "sizes": {
+    "20": {"n": 30, "p50": 2087.329, "p95": 2732.683, "max": 3271.708},
+    "40": {"n": 5, "p50": 3877.536, "p95": 5416.593, "max": 5739.149}}, "stopped_early_at": 40},
+   "4": {"embedder_load_s": 0.92, "load_s": 0.97, "peak_rss_mb": 871.0, "sizes": {
+    "20": {"n": 5, "p50": 4643.957, "p95": 5934.092, "max": 5945.381}}, "stopped_early_at": 20}}},
+  "gte_mb": {"file": "onnx/model.onnx", "quantized": false, "threads": {
+   "2": {"embedder_load_s": 0.84, "load_s": 8.42, "peak_rss_mb": 1263.2, "sizes": {
+    "20": {"n": 5, "p50": 12146.142, "p95": 15299.314, "max": 15477.267}}, "stopped_early_at": 20},
+   "4": {"embedder_load_s": 4.73, "load_s": 2.56, "peak_rss_mb": 1263.8, "sizes": {
+    "20": {"n": 5, "p50": 18828.929, "p95": 22486.166, "max": 22727.902}}, "stopped_early_at": 20}}},
+  "gte_mb_q8": {"file": "onnx/model_int8.onnx", "quantized": true, "threads": {
+   "2": {"embedder_load_s": 0.85, "load_s": 0.6, "peak_rss_mb": 799.7, "sizes": {
+    "20": {"n": 5, "p50": 4717.52, "p95": 5762.743, "max": 5821.778}}, "stopped_early_at": 20},
+   "4": {"embedder_load_s": 0.89, "load_s": 0.61, "peak_rss_mb": 816.9, "sizes": {
+    "20": {"n": 5, "p50": 10224.553, "p95": 12164.764, "max": 12264.505}}, "stopped_early_at": 20}}}
+ },
+ "parity": {
+  "minilm6": {"max_abs_diff": 6.198883056640625e-06, "same_order": true, "pass": true},
+  "minilm6_q8arm": {"max_abs_diff": 0.5788974761962891, "same_order": false, "pass": false},
+  "minilm12": {"max_abs_diff": 5.7220458984375e-06, "same_order": true, "pass": true},
+  "mxbai_xs": {"max_abs_diff": 2.9802322387695312e-06, "same_order": true, "pass": true},
+  "mxbai_xs_q": {"max_abs_diff": 0.3637523651123047, "same_order": false, "pass": false},
+  "gte_mb": {"max_abs_diff": 6.67572021484375e-06, "same_order": true, "pass": true},
+  "gte_mb_q8": {"max_abs_diff": 0.5689988136291504, "same_order": false, "pass": false}
+ }
+}

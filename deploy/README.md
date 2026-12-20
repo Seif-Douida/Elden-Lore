@@ -36,6 +36,15 @@ then deploy the older commit.
 in `/opt/elden-path/.env`, then `deploy/host/deploy.sh <current sha>`. The daily question budget
 (`DAILY_QUESTION_BUDGET`) and per-IP limits work the same way.
 
+**Reranker switch** (answers keep coming, in the order production used before M7a): set
+`RERANK_ENABLED=0` in `/opt/elden-path/.env`, then `deploy/host/deploy.sh <current sha>`. With it
+on (the default), the decision model (`gemini-decision-1`, on `GOOGLE_API_KEY`) orders the 80
+candidate passages of each question. It has 2 s (`RERANK_TIMEOUT_MS`) and an estimated 40,000
+tokens a minute (`RERANK_TPM`; about 2 questions a minute in gate 5); past either, or after any
+error, the question keeps the boost order and the API logs `rerank.fallback`. `/health` →
+`reranker` is `ready`, `cooling` (skipped for a while after a 429, 5xx, timeout or lost
+connection), `gone` (the model answered 404/410), `failed` (didn't load) or `off`.
+
 ## Switch the corpus, roll it back
 
 A corpus is never overwritten. Each build is restored into its own collection
@@ -165,6 +174,13 @@ Each step prints PASS/FAIL; don't continue past a FAIL.
   api | grep llm.fallback` shows each fallback. To change the model order, set `GEN_TIER_ORDER` /
   `ROUTER_TIER_ORDER` in `/opt/elden-path/.env` (comma-separated model ids), then
   `deploy/host/deploy.sh <current sha>`.
+- **Answers worse than usual, `/health` → `reranker` not `ready`**: `cooling` passes by itself
+  (a 429, 5xx, timeout or lost connection from the decision model); `failed` means it didn't
+  load at startup (`docker compose -p elden-path logs api | grep rerank`), usually a missing
+  `GOOGLE_API_KEY`; `gone` means Google retired or renamed `gemini-decision-1` (the uptime
+  `models` issue lists it as `rerank:gemini-decision-1`; it is re-tried hourly). Each question
+  still gets the boost order. `RERANK_ENABLED=0` + redeploy turns it off on purpose; a new
+  decision model needs a code change and a new pre-registered check.
 - **A `models` issue is open**: Google answered 404/410 for a configured model (retired or
   renamed). The API skips it for the next one and retries it hourly, so the site keeps answering;
   `/health` → `llm_gone` lists it until it answers again or the API restarts. The issue body

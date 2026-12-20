@@ -8,6 +8,8 @@ from corpus.facets import (
     compute_facets,
     dlc_flags,
     dlc_hub_members,
+    set_weights,
+    with_set_weights,
 )
 from corpus.model import Block, PageRecord, Section, Table
 
@@ -168,3 +170,89 @@ def test_keyword_rule_reads_the_page_from_the_top_like_today():
         ],
     )
     assert dlc_flags([p], set())[p.url] is True
+
+
+ARMOR = ["Equipment & Magic", "Armor"]
+
+
+def _piece(title: str, slot: str, weight: float) -> PageRecord:
+    return page(title, breadcrumb=ARMOR + [slot], stats={"weight": weight})
+
+
+def _set(title: str, pieces: list[tuple[str, float]], weight: float) -> PageRecord:
+    stats = {"weight": weight, "pieces": [{"name": n, "weight": w} for n, w in pieces]}
+    return page(title, breadcrumb=ARMOR, stats=stats)
+
+
+def test_set_weight_sums_one_piece_per_slot():
+    """The wiki lists variants on the set page (Guardian Garb (Full Bloom)); the first
+    piece of each slot counts. A piece the corpus lacks counts as its own slot."""
+    pages = [
+        _piece("Guardian Mask", "Helms", 3.8),
+        _piece("Guardian Garb", "Chest Armor", 7.7),
+        _piece("Guardian Garb (Full Bloom)", "Chest Armor", 8.8),
+        _piece("Guardian Bracers", "Gauntlets", 2.9),
+        _set(
+            "Guardian Set",
+            [
+                ("Guardian Mask", 3.8),
+                ("Guardian Garb", 7.7),
+                ("Guardian Bracers", 2.9),
+                ("Guardian Greaves", 5.5),  # no page in the corpus
+                ("Guardian Garb (Full Bloom)", 8.8),
+            ],
+            weight=3.8,  # the old rule: the helm's weight
+        ),
+    ]
+    assert set_weights(pages) == {url("Guardian Set"): 19.9}
+
+
+def test_set_weight_ignores_pages_without_pieces_and_non_sets():
+    pages = [
+        _piece("Bull-Goat Helm", "Helms", 11.3),
+        page(
+            "Moonveil",
+            breadcrumb=["Equipment & Magic", "Weapons", "Katanas"],
+            stats={"weight": 6.5},
+        ),
+        page("Old Set", breadcrumb=ARMOR, stats={"weight": 4.0}),
+        page(
+            "Weapon Set",
+            breadcrumb=["Equipment & Magic", "Weapons"],
+            stats={"pieces": [{"name": "A", "weight": 1.0}, {"name": "B", "weight": 2.0}]},
+        ),
+    ]
+    assert set_weights(pages) == {}
+
+
+def test_with_set_weights_replaces_the_sets_weight_only():
+    pages = [
+        _piece("Bull-Goat Helm", "Helms", 11.3),
+        _piece("Bull-Goat Armor", "Chest Armor", 26.5),
+        _set("Bull-Goat Set", [("Bull-Goat Helm", 11.3), ("Bull-Goat Armor", 26.5)], weight=11.3),
+    ]
+    out = {p.title: p.stats["weight"] for p in with_set_weights(pages)}
+    assert out == {"Bull-Goat Helm": 11.3, "Bull-Goat Armor": 26.5, "Bull-Goat Set": 37.8}
+    assert pages[2].stats["weight"] == 11.3  # the input is not mutated
+
+
+def test_a_set_of_four_or_fewer_pieces_counts_every_piece():
+    """The wiki files Omenkiller Robe under Helms; with at most one piece per slot there
+    is nothing to drop, so the slots are only read when the page lists more than four."""
+    pages = [
+        _piece("Omensmirk Mask", "Helms", 3.0),
+        _piece("Omenkiller Robe", "Helms", 7.1),  # a chest piece, mis-filed by the wiki
+        _piece("Omenkiller Long Gloves", "Gauntlets", 2.4),
+        _piece("Omenkiller Boots", "Leg Armor", 4.4),
+        _set(
+            "Omenkiller Set",
+            [
+                ("Omensmirk Mask", 3.0),
+                ("Omenkiller Robe", 7.1),
+                ("Omenkiller Long Gloves", 2.4),
+                ("Omenkiller Boots", 4.4),
+            ],
+            weight=3.0,
+        ),
+    ]
+    assert set_weights(pages) == {url("Omenkiller Set"): 16.9}

@@ -82,3 +82,17 @@ def test_models_reports_a_failed_listing(h, monkeypatch):
     body = TestClient(app).get("/health/models").json()
     assert body["candidates_error"] == "Google's model list answered HTTP 503"
     assert "candidates" not in body
+
+
+class _PipelineWithReranker:
+    def reranker_state(self):
+        return "ready"
+
+
+def test_health_reports_the_reranker_state(h):
+    app.state.pipeline = _PipelineWithReranker()
+    try:
+        assert TestClient(app).get("/health").json()["reranker"] == "ready"
+    finally:
+        app.state.pipeline = None
+    assert TestClient(app).get("/health").json()["reranker"] == "off"

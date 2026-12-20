@@ -2,7 +2,15 @@
 
 from __future__ import annotations
 
-from corpus.entities import MAX_ENTITY_PAGES, EntityTagger, page_names, slug_to_name
+from corpus.entities import (
+    MAX_ENTITY_PAGES,
+    STRUCTURAL_HEADING_PAGES,
+    EntityTagger,
+    case_insensitive_names,
+    heading_page_counts,
+    page_names,
+    slug_to_name,
+)
 from corpus.model import PageRecord, Section
 
 WIKI = "https://eldenring.wiki.fextralife.com"
@@ -12,7 +20,9 @@ def url(title: str) -> str:
     return f"{WIKI}/{title.replace(' ', '+')}"
 
 
-def page(title: str, *aliases: str, breadcrumb: tuple[str, ...] = ()) -> PageRecord:
+def page(
+    title: str, *aliases: str, breadcrumb: tuple[str, ...] = (), sections: tuple[Section, ...] = ()
+) -> PageRecord:
     return PageRecord(
         url=url(title),
         title=title,
@@ -25,7 +35,7 @@ def page(title: str, *aliases: str, breadcrumb: tuple[str, ...] = ()) -> PageRec
         stats={},
         dialogue=[],
         item_descriptions=[],
-        sections=[Section([], [])],
+        sections=[Section([], []), *sections],
     )
 
 
@@ -111,3 +121,100 @@ def test_subject_is_kept_even_when_its_title_is_stoplisted():
     )
     assert t.tag("Burns. Elphael.", fire.url) == ["Fire", "Elphael"]
     assert t.tag("Swords.", weapons.url) == []
+
+
+# ── F1: a section whose own last heading names a page (M7a Task 7) ─────────────────────
+
+HUB = page("NPC Hub", sections=(Section(["Other NPCs", "Goldmask"], []),))
+GOLDMASK = page("Goldmask")
+
+
+def heading_tagger(*pages: PageRecord, counts: dict[str, int] | None = None) -> EntityTagger:
+    ps = list(pages)
+    return EntityTagger(
+        page_names(ps),
+        {p.url: p.breadcrumb for p in ps},
+        heading_pages=heading_page_counts(ps) if counts is None else counts,
+    )
+
+
+def test_section_heading_names_a_page():
+    t = heading_tagger(HUB, GOLDMASK)
+    assert t.tag("He solves the riddle.", HUB.url, "Other NPCs › Goldmask") == [
+        "NPC Hub",
+        "Goldmask",
+    ]
+
+
+def test_structural_heading_tags_nothing():
+    assert STRUCTURAL_HEADING_PAGES == 50
+    at = heading_tagger(HUB, GOLDMASK, counts={"Goldmask": 50})
+    over = heading_tagger(HUB, GOLDMASK, counts={"Goldmask": 51})
+    assert at.tag("Text.", HUB.url, "Other NPCs › Goldmask") == ["NPC Hub", "Goldmask"]
+    assert over.tag("Text.", HUB.url, "Other NPCs › Goldmask") == ["NPC Hub"]
+
+
+def test_synthetic_section_tags_nothing():
+    stats, overview = page("Stats"), page("Overview")
+    t = heading_tagger(HUB, stats, overview, counts={"Stats": 1, "Overview": 1})
+    assert t.tag("Weight 5.1", HUB.url, "Stats") == ["NPC Hub"]
+    assert t.tag("A hub.", HUB.url, "Overview") == ["NPC Hub"]
+
+
+def test_heading_page_survives_the_cap():
+    items = [page(f"Item {i:02d}") for i in range(32)]
+    text = " and ".join(f"Item {i:02d}" for i in range(31))
+    t = heading_tagger(*items, counts={"Item 31": 1})
+    tags = t.tag(text, items[0].url, "Gallery › Item 31")
+    assert tags == ["Item 00", "Item 31", *(f"Item {i:02d}" for i in range(1, 29))]
+
+
+def test_heading_page_counts():
+    a = page("A", sections=(Section(["Lore", "Goldmask"], []), Section(["Goldmask"], [])))
+    b = page("B", sections=(Section(["Bosses", "Goldmask"], []), Section(["Ranni’s  Rise"], [])))
+    assert heading_page_counts([a, b]) == {"Goldmask": 2, "Ranni's Rise": 1}
+
+
+def test_defaults_keep_todays_tags():
+    t = tagger(HUB, GOLDMASK)
+    assert t.tag("He solves the riddle.", HUB.url, "Other NPCs › Goldmask") == ["NPC Hub"]
+    assert t.tag("he met goldmask.", HUB.url) == ["NPC Hub"]
+
+
+# ── F2: case-insensitive names of things, multi-word only (M7a Task 7) ──────────────────
+
+FLAME = page("The Frenzied Flame", breadcrumb=("World Information", "Lore"))
+CRUCIBLE = page("Crucible", breadcrumb=("World Information", "Lore"))
+
+
+def case_tagger(*pages: PageRecord) -> EntityTagger:
+    ps = list(pages)
+    names = page_names(ps)
+    return EntityTagger(
+        names, {p.url: p.breadcrumb for p in ps}, case_names=case_insensitive_names(ps, names)
+    )
+
+
+def test_lowercase_multiword_thing_is_tagged():
+    t = case_tagger(FLAME, ELPHAEL)
+    assert t.tag("Embrace the frenzied flame.", ELPHAEL.url) == ["Elphael", "The Frenzied Flame"]
+    assert t.tag("The Frenzied Flame burns.", ELPHAEL.url) == ["Elphael", "The Frenzied Flame"]
+
+
+def test_lowercase_single_word_is_not_tagged():
+    ps = [CRUCIBLE, ELPHAEL]
+    assert case_insensitive_names(ps, page_names(ps)) == set()
+    assert case_tagger(*ps).tag("Aspects of the crucible.", ELPHAEL.url) == ["Elphael"]
+
+
+def test_lowercase_mechanics_hub_and_stop_pages_are_not_tagged():
+    rot = page("Scarlet Rot", breadcrumb=("Character Information", "Stats", "Status Effects"))
+    magic = page("Magic Damage", breadcrumb=("Equipment & Magic", "Weapons", "Damage Types"))
+    hub = page("Glintstone Sorceries", breadcrumb=("Equipment & Magic", "Magic"))
+    comet = page("Comet Azur", breadcrumb=("Equipment & Magic", "Magic", "Glintstone Sorceries"))
+    grace = page("Sites of Grace", "Site of Grace", breadcrumb=("World Information", "Locations"))
+    ps = [rot, magic, hub, comet, grace, ELPHAEL]
+    assert case_insensitive_names(ps, page_names(ps)) == {"Comet Azur"}
+    t = case_tagger(*ps)
+    text = "scarlet rot, magic damage, glintstone sorceries, a site of grace and comet azur."
+    assert t.tag(text, ELPHAEL.url) == ["Elphael", "Comet Azur"]

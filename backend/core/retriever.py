@@ -216,10 +216,12 @@ class Retriever:
         return {"embed_ms": int((t1 - t0) * 1000), "qdrant_ms": int((t2 - t1) * 1000)}
 
     # ── filter builder ───────────────────────────────────────────────────────
-    def _build_filter(self, entities, category, chunk_type, doc_type, facets=None):
+    def _build_filter(self, entities, category, chunk_type, doc_type, facets=None, urls=None):
         from qdrant_client.models import FieldCondition, Filter, MatchAny, MatchValue
 
         must = []
+        if urls:  # never an empty MatchAny (Qdrant panics)
+            must.append(FieldCondition(key="url", match=MatchAny(any=list(urls))))
         if entities:
             must.append(FieldCondition(key="entities", match=MatchAny(any=entities)))
         if category:
@@ -367,12 +369,18 @@ class Retriever:
         """Titles ranked by a NUMERIC facet — answers superlatives ('heaviest armor'
         → top_by_facet('weight', group='Armor'); 'cheapest sorcery' → ('fp_cost',
         desc=False)). Returns [(title, value), …] best-first, deduped to the best
-        value per title."""
+        value per title. "<X> Sets" keeps only the " Set" titles under breadcrumb X, as
+        in enumerate_titles ("heaviest armor" ranks full sets, not single pieces)."""
         from qdrant_client.models import FieldCondition, Filter, MatchValue
 
         must = []
+        title_suffix: str | None = None
         if group:
-            must.append(FieldCondition(key="breadcrumb", match=MatchValue(value=group)))
+            g = group.strip()
+            if g.lower().endswith(" sets"):
+                g = g[: -len(" sets")].strip()
+                title_suffix = " Set"
+            must.append(FieldCondition(key="breadcrumb", match=MatchValue(value=g)))
         if category:
             must.append(FieldCondition(key="category", match=MatchValue(value=category)))
         if doc_type:
@@ -397,6 +405,8 @@ class Retriever:
                 pl = p.payload or {}
                 t, v = pl.get("title"), pl.get(facet)
                 if not t or not isinstance(v, (int, float)):
+                    continue
+                if title_suffix and not t.endswith(title_suffix):
                     continue
                 if t not in best or (v > best[t] if desc else v < best[t]):
                     best[t] = v
@@ -461,9 +471,11 @@ class Retriever:
         facets: dict | None = None,
         fetch_k: int = DEFAULT_FETCH_K,
         subject_boost: bool = True,
+        urls: list[str] | None = None,
     ) -> list[RetrievedChunk]:
+        """`urls` restricts the search to those pages (M7a's link-graph source, eval only)."""
         vector = self.embed_query(query)
-        qfilter = self._build_filter(entities, category, chunk_type, doc_type, facets)
+        qfilter = self._build_filter(entities, category, chunk_type, doc_type, facets, urls)
 
         any_boost = (
             intent and (boost_section or boost_breadcrumb or boost_chunktype)

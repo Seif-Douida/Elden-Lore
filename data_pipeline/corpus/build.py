@@ -20,8 +20,13 @@ from corpus import paths
 from corpus.blocks import render_block
 from corpus.chunk import chunk_page
 from corpus.copies import block_key, find_boilerplate, remove_boilerplate
-from corpus.entities import EntityTagger, page_names
-from corpus.facets import compute_facets, dlc_flags, dlc_hub_members
+from corpus.entities import (
+    EntityTagger,
+    case_insensitive_names,
+    heading_page_counts,
+    page_names,
+)
+from corpus.facets import compute_facets, dlc_flags, dlc_hub_members, with_set_weights
 from corpus.inventory import PageEntry, build_inventory
 from corpus.model import PageRecord
 from corpus.pack import render
@@ -115,14 +120,20 @@ def run_chunk(build_id: str, count_tokens: Callable[[str], int] | None = None) -
     pages = sorted(
         (PageRecord.from_dict(row) for row in read_jsonl(out / "pages.jsonl")), key=lambda p: p.url
     )
+    pages = with_set_weights(pages)  # an armor set weighs its pieces, not its helm
     boiler = find_boilerplate(pages)
     lines = _block_lines(pages, set(boiler))
     write_json(
         out / "boilerplate.json",
         [{"key": k, "home": h, "pages": n, "lines": lines[k]} for k, (h, n) in boiler.items()],
     )
+    names = page_names(pages)
     tagger = EntityTagger(
-        page_names(pages), {p.url: p.breadcrumb for p in pages}, {p.url: p.title for p in pages}
+        names,
+        {p.url: p.breadcrumb for p in pages},
+        {p.url: p.title for p in pages},
+        heading_pages=heading_page_counts(pages),
+        case_names=case_insensitive_names(pages, names),
     )
     flags = dlc_flags(pages, dlc_hub_members(pages))
 

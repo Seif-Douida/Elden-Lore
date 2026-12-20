@@ -1,0 +1,11 @@
+{
+ "key": "minilm6",
+ "model": "cross-encoder/ms-marco-MiniLM-L-6-v2",
+ "onnx_file": "onnx/model.onnx",
+ "run": "20261214-1246_m7a_dev",
+ "pools": 930,
+ "pairs": 9302,
+ "max_abs_diff": 1.0967254638671875e-05,
+ "top8_flips": [],
+ "pass": true
+}

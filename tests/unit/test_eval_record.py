@@ -197,3 +197,61 @@ def test_record_run_writes_the_standard_files(tmp_path):
     assert rows[0]["hit@1"] == 1.0
 
     assert len(sleeps) == 1  # paced between questions, not after the last one
+
+
+class NotedPipeline(FakePipeline):
+    """A pipeline whose search reranked late: it fell back and says so in its notes."""
+
+    def run(self, question, history=None, k=8):
+        result = super().run(question, history=history, k=k)
+        result.notes = ["rerank fallback: timeout"]
+        result.timings["rerank_ms"] = 2001
+        return result
+
+
+def test_run_one_keeps_the_pipeline_notes_and_rerank_time():
+    # gate 5 counts how often the reranked search fell back to today's order
+    rec = run_one(Q, NotedPipeline(), FakeGenerator(), k=8)
+
+    assert rec["notes"] == ["rerank fallback: timeout"]
+    assert rec["timings"]["rerank_ms"] == 2001
+
+
+def test_run_one_without_rerank_has_no_rerank_time():
+    rec = run_one(Q, FakePipeline(), FakeGenerator(), k=8)
+
+    assert rec["notes"] == []
+    assert rec["timings"]["rerank_ms"] is None
+
+
+def test_search_manifest_names_the_rerank_settings_and_the_gazetteer(tmp_path):
+    from core.pipeline import Pipeline, SearchConfig
+    from eval.record import search_manifest
+
+    gaz = tmp_path / "gazetteer.json"
+    gaz.write_bytes(b'{"a": 1}\r\n')  # a Windows checkout: hashed as git stores it (LF)
+    search = SearchConfig(rerank=True, model="dmyes", tpm=40_000)
+    pipeline = Pipeline(router=object(), retriever=object(), reranker=object(), search=search)
+
+    m = search_manifest(pipeline, gaz)
+
+    assert m["search"]["rerank"] is True
+    assert m["search"]["model"] == "dmyes"
+    assert m["search"]["pool_n"] == 40 and m["search"]["unfiltered"] is True
+    assert m["search"]["timeout_ms"] == 2000 and m["search"]["tpm"] == 40_000
+    assert m["reranker"] == "ready"
+    assert m["gazetteer"]["sha256"] == hashlib.sha256(b'{"a": 1}\n').hexdigest()
+    assert m["gazetteer"]["path"] == "gazetteer.json"  # outside the repo: the name only
+
+
+def test_search_manifest_of_todays_search_says_off(tmp_path):
+    from core.pipeline import Pipeline, SearchConfig
+    from eval.record import search_manifest
+
+    pipeline = Pipeline(router=object(), retriever=object(), search=SearchConfig())
+
+    m = search_manifest(pipeline, tmp_path / "missing.json")
+
+    assert m["search"]["rerank"] is False
+    assert m["reranker"] == "off"
+    assert m["gazetteer"]["sha256"] is None

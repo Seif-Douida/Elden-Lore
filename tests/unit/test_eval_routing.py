@@ -207,3 +207,53 @@ def test_router_settings_are_read_from_core_llm(monkeypatch):
     monkeypatch.setattr(llm, "ROUTER_TIER_ORDER", ["gemini-3.5-flash-lite"])
     monkeypatch.setattr(llm, "ROUTER_DEADLINE_S", 20.0)
     assert router_settings() == {"tier_order": ["gemini-3.5-flash-lite"], "deadline_s": 20.0}
+
+
+# ── v6: the holdout is routed with the shipping gazetteer ────────────────────
+
+
+def test_build_router_resolves_with_the_given_gazetteer(monkeypatch, tmp_path):
+    import core.entity_resolver
+    import core.router
+    from eval import routing
+
+    seen = {}
+
+    class FakeResolver:
+        def __init__(self, path):
+            seen["path"] = path
+
+    class FakeRouter:
+        def __init__(self, resolver=None):
+            seen["resolver"] = resolver
+
+    monkeypatch.setattr(core.entity_resolver, "EntityResolver", FakeResolver)
+    monkeypatch.setattr(core.router, "Router", FakeRouter)
+    gaz = tmp_path / "gazetteer.json"
+    routing.build_router(gaz)
+    assert seen["path"] == gaz and isinstance(seen["resolver"], FakeResolver)
+    routing.build_router(None)
+    assert seen["path"] == core.entity_resolver.GAZETTEER_FILE
+
+
+def test_routing_manifest_records_the_gazetteer_and_its_hash(tmp_path):
+    from eval.routing import routing_manifest
+    from eval.sections import committed_sha256
+
+    gaz = tmp_path / "gazetteer.json"
+    gaz.write_bytes(b'{"names": {}}\r\n')
+    qset = tmp_path / "holdout1.json"
+    qset.write_text("{}", encoding="utf-8")
+    m = routing_manifest(
+        {"name": "holdout1"},
+        qset,
+        n=40,
+        pace_s=5.0,
+        router={"tier_order": ["m"], "deadline_s": 2.5, "retries": 0, "retry_wait_s": 65.0},
+        note=None,
+        system={"git": {}},
+        gazetteer=gaz,
+    )
+    assert m["gazetteer"] == {"path": "gazetteer.json", "sha256": committed_sha256(gaz)}
+    assert m["question_set"]["path"] == "holdout1.json"  # outside the repo: the name only
+    assert m["question_set"]["n"] == 40 and m["router"]["deadline_s"] == 2.5

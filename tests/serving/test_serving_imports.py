@@ -30,6 +30,7 @@ def serving_modules() -> list[str]:
 def test_serving_modules_import_without_pipeline_libraries():
     mods = serving_modules()
     assert "api.main" in mods and "core.retriever" in mods and "core.embedder" in mods
+    assert "core.reranker" in mods
     code = (
         "import importlib, sys\n"
         f"for m in {mods!r}: importlib.import_module(m)\n"
