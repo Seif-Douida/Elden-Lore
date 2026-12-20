@@ -40,11 +40,12 @@ Question
 └─────────────┘
    │
    ▼
-┌─────────────┐   bge bi-encoder vector search over Qdrant + payload filters
-│  Retriever  │   (category / entity / facets) + a small ADDITIVE structural
-└─────────────┘   boost (title/section/breadcrumb match). No neural reranker.
-   │              For relational/enumeration/superlative queries, a precise
-   │              roster is built from Qdrant metadata (counts, lists, rankings).
+┌─────────────┐   bge bi-encoder vector search over Qdrant: one search with the
+│  Retriever  │   router's filters + a small additive boost, one without them
+└─────────────┘   (40 passages each). Google's decision model keeps the passages
+   │              that answer the question, best first (2 s limit; past it, the
+   │              boost order). For relational/enumeration/superlative queries,
+   │              a precise roster is built from Qdrant metadata.
    ▼
 ┌─────────────┐   Gemini streams the answer grounded ONLY in retrieved context,
 │  Generator  │   in the chosen tone. Sources + images assembled from metadata.
@@ -53,7 +54,7 @@ Question
 
 **Design choices worth calling out**
 
-- **No neural reranker.** A cross-encoder was tested and dropped — it over-weighted vocabulary overlap. Retrieval uses a small **additive structural boost** so the vector score still dominates. The retrieval evaluation below measured it ahead of production retrieval (H3), so that decision is open again.
+- **The reranker is a yes/no question.** A cross-encoder was tried first and dropped: it over-weighted vocabulary overlap. Measured on graded passages it did beat production (H3), so M7a tested rerankers again. The served one asks Google's decision model, for each of the 80 candidates, whether the passage answers the question; on 36 held-out questions it raised nDCG@8 from 0.56 to 0.77 (rule set before the run: [`preregistration-v6.md`](backend/eval/preregistration-v6.md), [findings](backend/eval/runs/20261216-1141_m7a_holdout_dm/findings.md)). Any failure, the 2 s limit or the free tier's per-minute budget falls back to the boost order.
 - **Index-based entity disambiguation.** When candidates are ambiguous, the LLM picks a *numbered* option and we map the index back to the exact string — so it's structurally impossible to paraphrase an entity name.
 - **Facets baked into the payload.** Weapon/armor/spell stat cards are parsed into flat, indexed facets so relational filtering and superlatives are exact.
 
@@ -101,14 +102,14 @@ pick:     gemini-decision-1 ─▶ the router chain
 
 ### Tests
 
-735 tests run in CI ([`ci.yml`](.github/workflows/ci.yml)) on every push and pull request.
-Counted on 2026-12-06:
+957 tests run in CI ([`ci.yml`](.github/workflows/ci.yml)) on every push and pull request.
+Counted on 2026-12-20:
 
 | Suite | Tests | What it covers |
 |---|---|---|
-| Backend unit | 653 | router guards, entity resolver, retriever filters, LLM fallback chain, API limits and identity, SSE events, eval metrics, the corpus build. No network, GPU, LLM or Qdrant. |
-| Backend integration | 25 | retrieval, and loading a corpus build into a new collection behind an alias, against a real Qdrant; the daily budget and retention against a real Postgres |
-| Server without torch | 23 | the API imports without the data-pipeline libraries; ONNX query vectors match committed PyTorch reference vectors |
+| Backend unit | 869 | router guards, entity resolver, retriever filters, LLM fallback chain, API limits and identity, SSE events, eval metrics, the corpus build. No network, GPU, LLM or Qdrant. |
+| Backend integration | 28 | retrieval, and loading a corpus build into a new collection behind an alias, against a real Qdrant; the daily budget and retention against a real Postgres |
+| Server without torch | 26 | the API imports without the data-pipeline libraries; ONNX query vectors match committed PyTorch reference vectors |
 | Frontend unit (Vitest) | 18 | the SSE parser, the visitor id, error messages |
 | Frontend end-to-end (Playwright) | 16 | the chat UI against a mocked backend, on a desktop and a phone-sized screen: streaming, errors, tone, limits, the first screen, deleting a chat, images |
 
@@ -200,8 +201,8 @@ ranked lists, labels and the full report are committed in [`backend/eval/`](back
 | H3: no neural reranker | `rerank − boost`; a lower bound above 0 reopens the decision | +0.067 [+0.029, +0.106]: **reopened** |
 
 H1 to H3 compare nDCG@8 on `dev` with the router's actual decisions. Brackets are 95%
-bootstrap intervals over questions (10,000 resamples, paired for differences). H3 reopens the
-decision not to serve a reranker; that decision is open.
+bootstrap intervals over questions (10,000 resamples, paired for differences). H3 reopened the
+decision not to serve a reranker; M7a now serves one ([below](#search-with-a-reranker-m7a)).
 
 | Setup (`dev`, actual routing) | nDCG@8 | Recall@8 | MRR@8 |
 |---|---|---|---|
@@ -238,6 +239,26 @@ Notes on the run (details in v3):
 - Manifest hashes are taken over LF line endings, so they match on any checkout. The older
   M3c ledger hashed `sets/v1.json` as raw CRLF bytes and matches only a Windows checkout.
 
+### Search with a reranker (M7a)
+
+M7a widened the candidate pool (the filtered search plus an unfiltered one, 40 each) and ranked
+it with a reranker. The rule and the held-out set were committed before the run
+([`preregistration-v6.md`](backend/eval/preregistration-v6.md),
+[`sets/holdout1.json`](backend/eval/sets/holdout1.json), 40 questions written for it, never
+used for tuning).
+
+| Measured (held-out, 36 questions with an answer in the pool) | Before | After | Difference |
+|---|---|---|---|
+| nDCG@8 | 0.564 | 0.769 | +0.206 [+0.139, +0.271] |
+| Recall@8 | 0.262 | 0.441 | +0.179 [+0.111, +0.249] |
+
+The 42 `test` questions of v2 moved the same way (nDCG@8 +0.290 [+0.222, +0.358]). The grader's
+labels were checked against 100 blind hand grades. The hand grades raised 34 and lowered none,
+so the grader is the stricter of the two; corrected for that difference, the gain stays
+(+0.199 [+0.124, +0.275]). Answer level, on the 67 questions of `sets/v1.json`
+([gate 5](backend/eval/runs/20261220-1316_m7a-rerank/gate5.md)): 8 answers better, 4 worse,
+the rest the same; median time to the full answer 3.1 s → 3.4 s.
+
 ---
 
 ## Run it locally
@@ -269,15 +290,15 @@ cd backend && uv run --no-sync alembic upgrade head && cd ..
 The corpus is built offline ([`data_pipeline/build_corpus.py`](data_pipeline/build_corpus.py))
 from a local copy of the wiki's pages that this repository does not include, then embedded on a
 GPU. To run the app, restore the prebuilt Qdrant snapshot instead. Download
-`elden_ring-embeddings_v2.snapshot` ([Google Drive](https://drive.google.com/file/d/1HvlmUeuHTYjRY25N2NBZF7gF2jzFEspH/view?usp=sharing), 243 MB),
+`elden_ring_m7a_20261220.snapshot` (236 MB; the download link will be added here soon),
 check that its SHA-256 matches the one in [`deploy/corpus.json`](deploy/corpus.json), then upload
 it into your local Qdrant:
 
 ```bash
-sha256sum elden_ring-embeddings_v2.snapshot   # macOS: shasum -a 256 · PowerShell: Get-FileHash
+sha256sum elden_ring_m7a_20261220.snapshot   # macOS: shasum -a 256 · PowerShell: Get-FileHash
 curl -X POST "http://localhost:6333/collections/elden_ring/snapshots/upload?priority=snapshot" \
   -H "Content-Type: multipart/form-data" \
-  -F "snapshot=@elden_ring-embeddings_v2.snapshot"
+  -F "snapshot=@elden_ring_m7a_20261220.snapshot"
 ```
 
 In Windows PowerShell, type `curl.exe` (plain `curl` is a different command there) and put the
@@ -328,7 +349,7 @@ tests/
 
 ## Future work
 
-- **Reranker decision** — H3 found a cross-encoder ahead of production retrieval; deciding whether to serve it (ONNX on the CPU server, latency on the VM).
+- **Answer-level evaluation** — grade the answers themselves (not only the passages), starting from the four gate-5 answers the reranker made worse.
 - **Corpus audit and re-chunk** — compare the corpus with the live wiki (coverage, edits since July 2026, DLC labels), remove duplicate pages, and fix the chunker's token-budget bug.
 - **YouTube transcript ingestion** — pull transcripts from lore channels (VaatiVidya, etc.) into the corpus so the bot can draw on community lore interpretation, not just the wiki's factual pages. This is the biggest planned expansion of the knowledge base.
 - **Optional sign-in** — visitors get an anonymous per-browser identity today; signing in would carry history across devices (the schema already keys conversations by user).
