@@ -12,6 +12,8 @@ The DLC flag takes the strongest evidence in the cache, first true wins:
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from corpus.model import PageRecord
 from corpus.urls import BASE_URL
 
@@ -58,6 +60,47 @@ def compute_facets(page: PageRecord, dlc: bool) -> dict:
     if stats.get("weak_to"):
         f["weak_to"] = stats["weak_to"]
     return f
+
+
+ARMOR_SLOTS = frozenset({"Helms", "Chest Armor", "Gauntlets", "Leg Armor"})
+
+
+def _is_armor_set(page: PageRecord) -> bool:
+    return page.title.endswith(" Set") and "Armor" in page.breadcrumb
+
+
+def set_weights(pages: list[PageRecord]) -> dict[str, float]:
+    """url → full weight of each armor set: its pieces, summed. A page listing more pieces
+    than ARMOR_SLOTS also lists variants (e.g. Guardian Garb (Full Bloom)): then only the first
+    piece of each slot counts (the slot is the piece page's breadcrumb leaf; a piece without a
+    page is its own slot). Up to four pieces all count, whatever their breadcrumbs say (the
+    wiki files Omenkiller Robe under Helms). Only 4 of the 159 set pages carry a total; the
+    others used to get their first piece's weight."""
+    slot_of = {
+        p.title: p.breadcrumb[-1] for p in pages if p.breadcrumb and p.breadcrumb[-1] in ARMOR_SLOTS
+    }
+    out: dict[str, float] = {}
+    for page in pages:
+        pieces = (page.stats or {}).get("pieces")
+        if not pieces or not _is_armor_set(page):
+            continue
+        if len(pieces) <= len(ARMOR_SLOTS):
+            out[page.url] = round(sum(piece["weight"] for piece in pieces), 1)
+            continue
+        by_slot: dict[str, float] = {}
+        for piece in pieces:
+            by_slot.setdefault(slot_of.get(piece["name"], piece["name"]), piece["weight"])
+        out[page.url] = round(sum(by_slot.values()), 1)
+    return out
+
+
+def with_set_weights(pages: list[PageRecord]) -> list[PageRecord]:
+    """The pages, each armor set carrying its full weight (copies; the input is unchanged)."""
+    weights = set_weights(pages)
+    return [
+        replace(p, stats={**p.stats, "weight": weights[p.url]}) if p.url in weights else p
+        for p in pages
+    ]
 
 
 def dlc_hub_members(pages: list[PageRecord]) -> set[str]:

@@ -83,28 +83,91 @@ _SUPERLATIVE_RE = re.compile(r"\b(heaviest|lightest|cheapest)\b", re.I)
 _SUPERLATIVE_CAT = [
     (re.compile(r"\bsorcer", re.I), "Sorceries"),
     (re.compile(r"\bincantation", re.I), "Incantations"),
-    (re.compile(r"\barmou?r|\bhelm|\bgauntlet|\bgreaves|\bchest\b|\bleg armou?r", re.I), "Armor"),
+    # Armor: a named slot ranks that slot's pieces (breadcrumb leaf); "armor" alone ranks
+    # full sets, each weighing its pieces (corpus facets.set_weights, 2026-12-20).
+    (re.compile(r"\bhelm|\bhead\s*piece", re.I), "Helms"),
+    (re.compile(r"\bchest\b|\bbody armou?r", re.I), "Chest Armor"),
+    (re.compile(r"\bgauntlet", re.I), "Gauntlets"),
+    (re.compile(r"\bgreaves|\bleg armou?r|\bleggings", re.I), "Leg Armor"),
+    (re.compile(r"\bgreatshield", re.I), "Greatshields"),
+    (re.compile(r"\bmedium shield", re.I), "Medium Shields"),
+    (re.compile(r"\bsmall shield", re.I), "Small Shields"),
+    (re.compile(r"\bthrusting shield", re.I), "Weapons"),  # a weapon class, below
+    (re.compile(r"\bshield", re.I), "Shields"),
+    (re.compile(r"\barmou?r", re.I), "Armor Sets"),
     (
         re.compile(
             r"\bweapon|\bsword|\bkatana|\bgreatsword|\baxe|\bspear|\bhalberd|"
-            r"\bdagger|\bhammer|\bbow|\bstaff|\bseal|\bfist|\bwhip|\breaper|"
-            r"\bflail|\btwinblade",
+            r"\bdagger|\bhammer|\bbow|\bstaff|\bstaves|\bseal|\bfist|\bwhip|\breaper|"
+            r"\bflail|\btwinblade|\bclaw|\bgreataxe|\btorch|\bballista|\bbackhand blade|"
+            r"\bperfume bottle|\bthrowing blade|\bhand-to-hand",
             re.I,
         ),
         "Weapons",
     ),
 ]
 
+# A named weapon class narrows a "Weapons" superlative to its `weapon_type` facet (the
+# canonical names of corpus facets.py). Most specific first: "curved greatsword" before
+# "greatsword" before plain "sword" (which stays all weapons).
+_WEAPON_CLASSES = [
+    (r"colossal swords?", "Colossal Swords"),
+    (r"colossal weapons?", "Colossal Weapons"),
+    (r"curved greatswords?", "Curved Greatswords"),
+    (r"light greatswords?", "Light Greatswords"),
+    (r"great ?katanas?", "Great Katanas"),
+    (r"heavy thrusting swords?", "Heavy Thrusting Swords"),
+    (r"thrusting swords?", "Thrusting Swords"),
+    (r"thrusting shields?", "Thrusting Shields"),
+    (r"curved swords?", "Curved Swords"),
+    (r"straight swords?", "Straight Swords"),
+    (r"greatswords?", "Greatswords"),
+    (r"katanas?", "Katanas"),
+    (r"great ?spears?", "Great Spears"),
+    (r"spears?", "Spears"),
+    (r"great ?hammers?", "Great Hammers"),
+    (r"hammers?", "Hammers"),
+    (r"great ?axes?", "Greataxes"),
+    (r"axes?", "Axes"),
+    (r"halberds?", "Halberds"),
+    (r"daggers?", "Daggers"),
+    (r"twinblades?", "Twinblades"),
+    (r"reapers?", "Reapers"),
+    (r"whips?", "Whips"),
+    (r"flails?", "Flails"),
+    (r"fists?", "Fists"),
+    (r"beast claws?", "Beast Claws"),
+    (r"claws?", "Claws"),
+    (r"backhand blades?", "Backhand Blades"),
+    (r"greatbows?", "Greatbows"),
+    (r"light ?bows?", "Light Bows"),
+    (r"crossbows?", "Crossbows"),
+    (r"ballista[es]?", "Ballistae"),
+    (r"bows?", "Bows"),
+    (r"(?:glintstone )?(?:staff|staffs|staves)", "Glintstone Staffs"),
+    (r"(?:sacred )?seals?", "Sacred Seals"),
+    (r"torch(?:es)?", "Torches"),
+    (r"perfume bottles?", "Perfume Bottles"),
+    (r"throwing blades?", "Throwing Blades"),
+    (r"hand-to-hand arts?", "Hand-to-Hand Arts"),
+]
+_WEAPON_CLASS_RE = [(re.compile(rf"\b{pat}\b", re.I), name) for pat, name in _WEAPON_CLASSES]
 
-def _detect_superlative(question: str) -> tuple[str | None, str | None]:
-    """('weight_desc', 'Armor') for 'heaviest armor', etc. → (sort, group)."""
+
+def _detect_superlative(question: str) -> tuple[str | None, str | None, dict | None]:
+    """('weight_desc', 'Armor Sets', None) for 'heaviest armor', ('weight_asc', 'Weapons',
+    {'weapon_type': 'Greatswords'}) for 'lightest greatsword' → (sort, group, facets)."""
     m = _SUPERLATIVE_RE.search(question or "")
     if not m:
-        return None, None
+        return None, None, None
     word = m.group(1).lower()
     sort = {"heaviest": "weight_desc", "lightest": "weight_asc", "cheapest": "fp_cost_asc"}[word]
     group = next((g for pat, g in _SUPERLATIVE_CAT if pat.search(question)), None)
-    return sort, group
+    facets = None
+    if group == "Weapons":
+        wtype = next((t for pat, t in _WEAPON_CLASS_RE if pat.search(question)), None)
+        facets = {"weapon_type": wtype} if wtype else None
+    return sort, group, facets
 
 
 DEFAULT_TOP_K = 8
@@ -217,6 +280,7 @@ class _Plan:
     facet_filter: dict | None
     sort: str | None
     det_group: str | None
+    det_facets: dict | None  # a named weapon class: narrows the roster only
     enum_group: str | None
     notes: list[str]
 
@@ -480,7 +544,7 @@ class Pipeline:
         # sort/group for "heaviest/lightest/cheapest X" and then improvises a wrong
         # ranking (armor by Robustness, not weight). Fill in from the question text
         # when the LLM didn't, so the pattern is reliable regardless of Gemma.
-        det_sort, det_group = _detect_superlative(question)
+        det_sort, det_group, det_facets = _detect_superlative(question)
         if det_sort and not sort:
             sort = det_sort
             notes.append(f"superlative detected → sort={det_sort} group={det_group}")
@@ -541,6 +605,7 @@ class Pipeline:
             facet_filter=facet_filter,
             sort=sort,
             det_group=det_group,
+            det_facets=det_facets,
             enum_group=enum_group,
             notes=notes,
         )
@@ -582,6 +647,8 @@ class Pipeline:
     def _roster(self, plan: _Plan, decision) -> list[str]:
         sort, det_group, enum_group = plan.sort, plan.det_group, plan.enum_group
         facet_filter, notes = plan.facet_filter, plan.notes
+        if sort and plan.det_facets:  # a named weapon class; the router's weapon_type wins
+            facet_filter = {**plan.det_facets, **(facet_filter or {})}
         # Enumeration / relational / superlative: build a precise roster from
         # metadata (the vector chunks above still provide descriptions). Empty →
         # ignore and fall back to the normal answer.

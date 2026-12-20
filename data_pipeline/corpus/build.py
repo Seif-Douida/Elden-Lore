@@ -26,7 +26,7 @@ from corpus.entities import (
     heading_page_counts,
     page_names,
 )
-from corpus.facets import compute_facets, dlc_flags, dlc_hub_members
+from corpus.facets import compute_facets, dlc_flags, dlc_hub_members, with_set_weights
 from corpus.inventory import PageEntry, build_inventory
 from corpus.model import PageRecord
 from corpus.pack import render
@@ -120,6 +120,7 @@ def run_chunk(build_id: str, count_tokens: Callable[[str], int] | None = None) -
     pages = sorted(
         (PageRecord.from_dict(row) for row in read_jsonl(out / "pages.jsonl")), key=lambda p: p.url
     )
+    pages = with_set_weights(pages)  # an armor set weighs its pieces, not its helm
     boiler = find_boilerplate(pages)
     lines = _block_lines(pages, set(boiler))
     write_json(

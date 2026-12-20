@@ -273,6 +273,14 @@ def test_top_by_facet_ranks_heaviest_first(qdrant):
     ]
 
 
+def test_top_by_facet_ranks_only_full_sets_for_armor_sets(qdrant):
+    # 2026-12-20: "heaviest armor" compared single pieces with whole sets.
+    assert retriever_for(qdrant).top_by_facet("weight", group="Armor Sets") == [
+        ("Bull-Goat Set", 50.0),
+        ("Lionel's Set", 48.5),
+    ]
+
+
 def test_top_by_facet_ascending_for_cheapest(qdrant):
     ranked = retriever_for(qdrant).top_by_facet("fp_cost", group="Sorceries", desc=False)
     assert ranked == [("Glintstone Pebble", 7), ("Comet Azur", 40)]

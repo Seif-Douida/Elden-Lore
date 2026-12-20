@@ -217,18 +217,59 @@ def test_roster_retries_without_category_when_it_over_constrains():
 
 
 @pytest.mark.parametrize(
-    ("question", "sort", "group"),
+    ("question", "sort", "group", "facets"),
     [
-        ("what is the heaviest armor?", "weight_desc", "Armor"),
-        ("lightest greatsword", "weight_asc", "Weapons"),
-        ("cheapest sorcery", "fp_cost_asc", "Sorceries"),
-        ("cheapest incantation in the game", "fp_cost_asc", "Incantations"),
-        ("who is the heaviest boss", "weight_desc", None),
-        ("who is Ranni", None, None),
+        ("what is the heaviest armor?", "weight_desc", "Armor Sets", None),
+        ("heaviest armor set", "weight_desc", "Armor Sets", None),
+        ("what's the heaviest helm", "weight_desc", "Helms", None),
+        ("lightest chest armor", "weight_asc", "Chest Armor", None),
+        ("heaviest gauntlets", "weight_desc", "Gauntlets", None),
+        ("heaviest greaves", "weight_desc", "Leg Armor", None),
+        ("lightest leg armor", "weight_asc", "Leg Armor", None),
+        ("lightest greatsword", "weight_asc", "Weapons", {"weapon_type": "Greatswords"}),
+        (
+            "lightest curved greatsword",
+            "weight_asc",
+            "Weapons",
+            {"weapon_type": "Curved Greatswords"},
+        ),
+        ("heaviest colossal sword", "weight_desc", "Weapons", {"weapon_type": "Colossal Swords"}),
+        ("lightest katana", "weight_asc", "Weapons", {"weapon_type": "Katanas"}),
+        ("heaviest great katana", "weight_desc", "Weapons", {"weapon_type": "Great Katanas"}),
+        ("lightest staff", "weight_asc", "Weapons", {"weapon_type": "Glintstone Staffs"}),
+        ("heaviest weapon", "weight_desc", "Weapons", None),
+        ("heaviest sword", "weight_desc", "Weapons", None),
+        ("heaviest shield", "weight_desc", "Shields", None),
+        ("lightest greatshield", "weight_asc", "Greatshields", None),
+        ("cheapest sorcery", "fp_cost_asc", "Sorceries", None),
+        ("cheapest incantation in the game", "fp_cost_asc", "Incantations", None),
+        ("who is the heaviest boss", "weight_desc", None, None),
+        ("who is Ranni", None, None, None),
     ],
 )
-def test_superlative_detection(question, sort, group):
-    assert _detect_superlative(question) == (sort, group)
+def test_superlative_detection(question, sort, group, facets):
+    assert _detect_superlative(question) == (sort, group, facets)
+
+
+def test_detected_weapon_class_narrows_the_ranking():
+    # 2026-12-20: "lightest greatsword" ranked every weapon (sacred seals at 0.0 first).
+    retriever = FakeRetriever(
+        retrieve_results=[[make_chunk("x")]], top_result=[("Zweihander", 15.5)]
+    )
+    run(make_decision(intent="summary"), question="lightest greatsword", retriever=retriever)
+    call = retriever.top_calls[0]
+    assert call["group"] == "Weapons" and call["facets"] == {"weapon_type": "Greatswords"}
+    assert retriever.retrieve_calls[0].get("facets") is None  # the passages are not narrowed
+
+
+def test_the_routers_own_weapon_type_wins():
+    retriever = FakeRetriever(retrieve_results=[[make_chunk("x")]], top_result=[("Moonveil", 6.5)])
+    run(
+        make_decision(intent="summary", facets={"weapon_type": "Katanas"}),
+        question="lightest greatsword or katana",
+        retriever=retriever,
+    )
+    assert retriever.top_calls[0]["facets"] == {"weapon_type": "Katanas"}
 
 
 def test_detected_superlative_ranks_by_facet_when_the_router_omits_it():
@@ -238,7 +279,7 @@ def test_detected_superlative_ranks_by_facet_when_the_router_omits_it():
     result, r, _ = run(
         make_decision(intent="summary"), question="what is the heaviest armor", retriever=retriever
     )
-    assert r.top_calls[0]["facet"] == "weight" and r.top_calls[0]["group"] == "Armor"
+    assert r.top_calls[0]["facet"] == "weight" and r.top_calls[0]["group"] == "Armor Sets"
     assert r.top_calls[0]["desc"] is True
     assert result.roster == ["Bull-Goat Set (50.0)"]
 

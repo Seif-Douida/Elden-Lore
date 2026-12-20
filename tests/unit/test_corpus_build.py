@@ -122,6 +122,47 @@ def test_chunk_tags_heading_names_and_lowercase_things(mini):
     assert hub["Malenia"] == ["Boss Hub", "Malenia", "Magma Wyrm"]
 
 
+def _armor_table(name: str, wgt: str) -> str:
+    return (
+        f'<table class="wiki_table"><tr><td><a href="/{name.replace(" ", "+")}">{name}</a>'
+        f"</td><td>Wgt. {wgt}</td></tr></table>"
+    )
+
+
+def test_chunk_gives_an_armor_set_its_full_weight(mini):
+    # 2026-12-20: a set page's weight was its first piece's (the helm), so "heaviest armor"
+    # ranked sets by their helms. The chunk stage now sums one piece per slot.
+    cache = mini / "cache"
+    for name, slot, wgt in [("Goat Helm", "Helms", "11.3"), ("Goat Armor", "Chest Armor", "26.5")]:
+        write_cache(
+            cache,
+            wiki_url(name),
+            wiki_html(
+                name,
+                "<p>A piece.</p>",
+                breadcrumb=["Equipment & Magic", "Armor", slot],
+                infobox=f'<div class="infobox">{_armor_table(name, wgt)}</div>',
+            ),
+        )
+    write_cache(
+        cache,
+        wiki_url("Goat Set"),
+        wiki_html(
+            "Goat Set",
+            "<p>A heavy set.</p>"
+            + _armor_table("Goat Helm", "11.3")
+            + _armor_table("Goat Armor", "26.5"),
+            breadcrumb=["Equipment & Magic", "Armor"],
+        ),
+    )
+    run_all("m7a_w")
+    text = (paths.build_dir("m7a_w") / "chunks.jsonl").read_text(encoding="utf-8")
+    chunks = [json.loads(x) for x in text.splitlines() if json.loads(x)["title"] == "Goat Set"]
+    assert {c["facets"]["weight"] for c in chunks} == {37.8}
+    stats = [c for c in chunks if c["section_heading"] == "Stats"]
+    assert stats and "Weight 37.8" in stats[0]["raw_text"]
+
+
 def test_build_is_byte_identical_across_runs(mini):
     run_all("m4_a")
     run_all("m4_b")

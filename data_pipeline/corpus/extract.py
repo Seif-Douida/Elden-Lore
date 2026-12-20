@@ -372,7 +372,35 @@ def extract_stats(soup: BeautifulSoup) -> dict:
                     stats[k] = cast(m.group(1))
                 except ValueError:
                     pass
+    pieces = _set_pieces(soup)
+    if len(pieces) >= 2:
+        stats["pieces"] = pieces
     return stats
+
+
+_PIECE_WGT = re.compile(r"Wgt\.?\s*(\d[\d .]*)")
+
+
+def _set_pieces(soup: BeautifulSoup) -> list[dict]:
+    """An armor set page has one table per piece: its first link names the piece and a
+    'Wgt.' cell gives its weight. The set's own weight is summed from these later
+    (facets.set_weights), since most set pages carry no total."""
+    pieces: list[dict] = []
+    for table in soup.select("table.wiki_table"):
+        name = next(
+            (a.get_text(strip=True) for a in table.find_all("a") if a.get_text(strip=True)), ""
+        )
+        for td in table.find_all("td"):
+            m = _PIECE_WGT.match(td.get_text(" ", strip=True).replace("\xa0", " "))
+            if m and name:
+                try:
+                    pieces.append(
+                        {"name": name, "weight": float(m.group(1).replace(" ", "").rstrip("."))}
+                    )
+                except ValueError:
+                    pass
+                break
+    return pieces
 
 
 # ── Dialogue ──────────────────────────────────────────────────────────────────
