@@ -5,7 +5,7 @@ backend/api/routers/health.py
                  never calls out): configured LLM tiers, the ones currently skipped after a
                  failure (and for how long), the ones that are gone (404/410: retired or
                  renamed), whether the heavy singletons are ready, and the reranker's
-                 state (off | ready | failed).
+                 state (off | ready | failed | gone | cooling).
 /health/models   for the uptime watcher's `models` issue: the gone models, the configured
                  tiers and, only while something is gone, the models Google offers that are
                  not configured (core/model_catalog.py, asked at most once an hour).
@@ -29,7 +29,7 @@ CATALOG = ModelCatalog(lambda: fetch_models(llm.GOOGLE_API_KEY))
 def health(request: Request) -> dict:
     pipeline = getattr(request.app.state, "pipeline", None)
     ready = pipeline is not None and getattr(request.app.state, "generator", None) is not None
-    # "off" | "ready" | "failed" | "cooling" (M7a: a failed or cooling reranker means
+    # "off" | "ready" | "failed" | "gone" | "cooling" (M7a: anything but ready means
     # today's order, never an error)
     state = getattr(pipeline, "reranker_state", None)
     return {

@@ -245,6 +245,46 @@ def test_roster_retries_without_category_when_it_over_constrains():
         ("cheapest incantation in the game", "fp_cost_asc", "Incantations", None),
         ("who is the heaviest boss", "weight_desc", None, None),
         ("who is Ranni", None, None, None),
+        # Final review 2026-12-20: every weapon class reachable, and the category is the one
+        # named nearest the superlative word, not the first in the list.
+        ("lightest crossbow", "weight_asc", "Weapons", {"weapon_type": "Crossbows"}),
+        ("heaviest greatbow", "weight_desc", "Weapons", {"weapon_type": "Greatbows"}),
+        ("heaviest great bow", "weight_desc", "Weapons", {"weapon_type": "Greatbows"}),
+        ("lightest bow", "weight_asc", "Weapons", {"weapon_type": "Bows"}),
+        ("heaviest armor I can wear with a greatshield", "weight_desc", "Armor Sets", None),
+        ("lightest weapon to use with a shield", "weight_asc", "Weapons", None),
+        (
+            "lightest seal for a greatsword build",
+            "weight_asc",
+            "Weapons",
+            {"weapon_type": "Sacred Seals"},
+        ),
+        ("for my greatshield build, what's the heaviest armor", "weight_desc", "Armor Sets", None),
+        ("which greatshield is the heaviest", "weight_desc", "Greatshields", None),
+        ("which leg armor is the lightest", "weight_asc", "Leg Armor", None),
+        (
+            "which thrusting shield is the heaviest",
+            "weight_desc",
+            "Weapons",
+            {"weapon_type": "Thrusting Shields"},
+        ),
+        (
+            "which heavy thrusting sword is the lightest",
+            "weight_asc",
+            "Weapons",
+            {"weapon_type": "Heavy Thrusting Swords"},
+        ),
+        (
+            "heaviest thrusting shield",
+            "weight_desc",
+            "Weapons",
+            {"weapon_type": "Thrusting Shields"},
+        ),
+        ("heaviest medium shield", "weight_desc", "Medium Shields", None),
+        ("heaviest body armor", "weight_desc", "Chest Armor", None),
+        ("heaviest arm armor", "weight_desc", "Gauntlets", None),
+        ("lightest gloves", "weight_asc", "Gauntlets", None),
+        ("lightest robe", "weight_asc", "Chest Armor", None),
     ],
 )
 def test_superlative_detection(question, sort, group, facets):
@@ -733,6 +773,20 @@ def test_reranker_state_shows_cooling():
             FakeRouter(make_decision()), FakeRetriever(), reranker=Cooling(cooling), search=RERANK
         )
         assert pipe.reranker_state() == state
+
+
+def test_reranker_state_shows_a_gone_model():
+    # A 404/410 from the decision model: "gone" until it answers again, even after the
+    # hour's block has run out (the reranker re-probes then).
+    class Gone(FakeReranker):
+        def cooling(self):
+            return False
+
+        def gone(self):
+            return True
+
+    pipe = Pipeline(FakeRouter(make_decision()), FakeRetriever(), reranker=Gone(), search=RERANK)
+    assert pipe.reranker_state() == "gone"
 
 
 def test_a_failing_rerank_warm_up_only_logs():

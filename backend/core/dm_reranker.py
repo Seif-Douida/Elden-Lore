@@ -14,8 +14,10 @@ Serving rules (the pipeline's rerank mode calls `score` in its worker thread und
   - free tier only: an in-process budget of estimated tokens per rolling minute
     (`RERANK_TPM`, default 40,000 of the project's 50K, the rest for Call 2). A request that
     would overrun it is not sent and does not wait: RerankSkipped("quota").
-  - a 429 cools the reranker in fallback.HEALTH (the provider's retryDelay per minute,
-    midnight Pacific per day); while it cools nothing is sent: RerankSkipped("cooling").
+  - a failure cools the reranker in fallback.HEALTH by the LLM tiers' rule (classify): a 429
+    for the provider's retryDelay (midnight Pacific per day), 5xx/timeout/connection 60 s,
+    404/410 an hour and listed as gone (/health llm_gone) until it answers; 400/401/403
+    never. While it cools nothing is sent: RerankSkipped("cooling").
   - no splitting and no retries: one try, then today's order.
   - every answer missing: RerankSkipped("bad_scores").
 """
@@ -148,22 +150,39 @@ class DmReranker:
     def cooling(self) -> bool:
         return self._health.blocked(self.name) is not None
 
+    def gone(self) -> bool:
+        """The model answered 404/410 (retired or renamed) and hasn't answered since."""
+        return self.name in self._health.gone()
+
+    def _record(self, exc: BaseException) -> None:
+        # The LLM tiers' rule (fallback.classify): 5xx/timeout/connection cool 60 s, 404/410
+        # = gone (an hour, listed in /health llm_gone), 400/401/403 never cool.
+        verdict = classify(exc)
+        if verdict is not None:
+            self._health.record_failure(self.name, *verdict)
+
     def score(self, query: str, texts: list[str]) -> list[float]:
         if self.cooling():
             raise RerankSkipped("cooling")
         if not self._budget.try_take(estimate_tokens(texts, self.kinds)):
             raise RerankSkipped("quota")
-        resp = self._client.post(
-            DECISIONS_URL,
-            json=build_request(query, texts, self.kinds),
-            headers={"x-goog-api-key": self._key},
-        )
+        try:
+            resp = self._client.post(
+                DECISIONS_URL,
+                json=build_request(query, texts, self.kinds),
+                headers={"x-goog-api-key": self._key},
+            )
+        except Exception as exc:
+            self._record(exc)
+            raise
         if resp.status_code != 200:
             if resp.status_code == 429:
                 # classify reads the per-day quota id or the retryDelay from the full body.
-                kind, seconds = classify(ProviderRateLimitError(resp.text))
-                self._health.record_failure(self.name, kind, seconds)
+                self._record(ProviderRateLimitError(resp.text))
+            else:
+                self._record(DecisionError(resp.status_code, resp.text))
             raise DecisionError(resp.status_code, resp.text)
+        self._health.record_success(self.name)
         values = parse_answers(resp.json(), 1, len(texts), self.kinds)["yes"]
         if all(v is None for v in values):
             raise RerankSkipped("bad_scores")

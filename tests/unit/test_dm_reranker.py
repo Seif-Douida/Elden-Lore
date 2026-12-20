@@ -111,27 +111,53 @@ def test_every_answer_missing_is_bad_scores():
     assert e.value.reason == "bad_scores"
 
 
-@pytest.mark.parametrize(
-    "response",
-    [
-        lambda r: httpx.Response(503, text="unavailable"),
-        lambda r: httpx.Response(400, text="bad request"),
-    ],
-)
-def test_an_error_status_raises_and_does_not_cool(response):
-    rr, _, health, _ = api(response)
+@pytest.mark.parametrize("status", [400, 401, 403])
+def test_a_request_error_raises_and_does_not_cool(status):
+    # The LOCKED fallback rule: 400/401/403 are never retryable, so they never cool.
+    rr, _, health, _ = api(lambda r: httpx.Response(status, text="no"))
     with pytest.raises(DecisionError):
         rr.score("q", ["a"])
-    assert health.snapshot() == {} and not rr.cooling()
+    assert health.snapshot() == {} and not rr.cooling() and not rr.gone()
 
 
-def test_a_connection_error_raises():
-    def down(request):
-        raise httpx.ConnectError("refused")
-
-    rr, _, _, _ = api(down)
-    with pytest.raises(httpx.ConnectError):
+def test_a_5xx_cools_the_reranker_for_a_minute():
+    rr, sent, health, clock = api(lambda r: httpx.Response(503, text="unavailable"))
+    with pytest.raises(DecisionError):
         rr.score("q", ["a"])
+    assert health.snapshot()[rr.name] == {"kind": "unavailable", "seconds_left": 60}
+    with pytest.raises(RerankSkipped) as e:
+        rr.score("q", ["a"])
+    assert e.value.reason == "cooling" and len(sent) == 1
+    clock.now += 61
+    assert not rr.cooling()
+
+
+@pytest.mark.parametrize(
+    "exc, kind",
+    [(httpx.ConnectError("refused"), "connection"), (httpx.ReadTimeout("slow"), "timeout")],
+)
+def test_a_connection_error_or_timeout_raises_and_cools(exc, kind):
+    def down(request):
+        raise exc
+
+    rr, _, health, _ = api(down)
+    with pytest.raises(type(exc)):
+        rr.score("q", ["a"])
+    assert rr.cooling() and health.snapshot()[rr.name]["kind"] == kind
+
+
+@pytest.mark.parametrize("status", [404, 410])
+def test_a_gone_model_is_listed_until_it_answers(status):
+    # gemini-decision-1 is a beta model id: a retired one must show in /health llm_gone.
+    responses = [httpx.Response(status, text="not found"), httpx.Response(200, json=answers(0.9))]
+    rr, _, health, clock = api(lambda r: responses.pop(0))
+    with pytest.raises(DecisionError):
+        rr.score("q", ["a"])
+    assert rr.gone() and rr.name in health.gone()
+    assert health.snapshot()[rr.name]["kind"] == "gone"
+    clock.now += 3601  # re-probed after the hour; an answer clears it
+    assert rr.score("q", ["a"]) == [0.9]
+    assert not rr.gone() and health.gone() == {} and not rr.cooling()
 
 
 def test_a_body_that_is_not_json_raises():

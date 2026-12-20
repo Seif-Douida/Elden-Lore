@@ -86,8 +86,8 @@ _SUPERLATIVE_CAT = [
     # Armor: a named slot ranks that slot's pieces (breadcrumb leaf); "armor" alone ranks
     # full sets, each weighing its pieces (corpus facets.set_weights, 2026-12-20).
     (re.compile(r"\bhelm|\bhead\s*piece", re.I), "Helms"),
-    (re.compile(r"\bchest\b|\bbody armou?r", re.I), "Chest Armor"),
-    (re.compile(r"\bgauntlet", re.I), "Gauntlets"),
+    (re.compile(r"\bchest\b|\bbody armou?r|\brobes?\b", re.I), "Chest Armor"),
+    (re.compile(r"\bgauntlet|\barm armou?r|\bbracers?\b|\bgloves?\b", re.I), "Gauntlets"),
     (re.compile(r"\bgreaves|\bleg armou?r|\bleggings", re.I), "Leg Armor"),
     (re.compile(r"\bgreatshield", re.I), "Greatshields"),
     (re.compile(r"\bmedium shield", re.I), "Medium Shields"),
@@ -98,7 +98,7 @@ _SUPERLATIVE_CAT = [
     (
         re.compile(
             r"\bweapon|\bsword|\bkatana|\bgreatsword|\baxe|\bspear|\bhalberd|"
-            r"\bdagger|\bhammer|\bbow|\bstaff|\bstaves|\bseal|\bfist|\bwhip|\breaper|"
+            r"\bdagger|\bhammer|\bbow|\bgreatbow|\bcrossbow|\bstaff|\bstaves|\bseal|\bfist|\bwhip|\breaper|"
             r"\bflail|\btwinblade|\bclaw|\bgreataxe|\btorch|\bballista|\bbackhand blade|"
             r"\bperfume bottle|\bthrowing blade|\bhand-to-hand",
             re.I,
@@ -139,7 +139,7 @@ _WEAPON_CLASSES = [
     (r"beast claws?", "Beast Claws"),
     (r"claws?", "Claws"),
     (r"backhand blades?", "Backhand Blades"),
-    (r"greatbows?", "Greatbows"),
+    (r"great ?bows?", "Greatbows"),
     (r"light ?bows?", "Light Bows"),
     (r"crossbows?", "Crossbows"),
     (r"ballista[es]?", "Ballistae"),
@@ -162,12 +162,29 @@ def _detect_superlative(question: str) -> tuple[str | None, str | None, dict | N
         return None, None, None
     word = m.group(1).lower()
     sort = {"heaviest": "weight_desc", "lightest": "weight_asc", "cheapest": "fp_cost_asc"}[word]
-    group = next((g for pat, g in _SUPERLATIVE_CAT if pat.search(question)), None)
+    group = _nearest(_SUPERLATIVE_CAT, question, m)
     facets = None
     if group == "Weapons":
-        wtype = next((t for pat, t in _WEAPON_CLASS_RE if pat.search(question)), None)
+        wtype = _nearest(_WEAPON_CLASS_RE, question, m)
         facets = {"weapon_type": wtype} if wtype else None
     return sort, group, facets
+
+
+def _nearest(patterns, question: str, word: re.Match) -> str | None:
+    """The value whose pattern matches nearest after the superlative word ("heaviest armor
+    to wear with a greatshield" is armor), else nearest before it ("which greatshield is
+    the heaviest"). Ties go to the earlier pattern, the more specific one ("leg armor"
+    before "armor", "heavy thrusting sword" before "thrusting sword")."""
+    best = None
+    for i, (pat, value) in enumerate(patterns):
+        for hit in pat.finditer(question):
+            if hit.start() >= word.end():
+                key = (0, hit.start() - word.end(), i)
+            else:
+                key = (1, word.start() - hit.end(), i)
+            if best is None or key < best[0]:
+                best = (key, value)
+    return best[1] if best else None
 
 
 DEFAULT_TOP_K = 8
@@ -321,11 +338,16 @@ class Pipeline:
 
     def reranker_state(self) -> str:
         """ "off" (rerank mode not configured), "ready", "failed" (didn't load: every
-        request gets today's order) or "cooling" (the decision model after a 429)."""
+        request gets today's order), "gone" (the decision model answered 404/410 and hasn't
+        answered since) or "cooling" (skipped for now after a 429, 5xx, timeout or lost
+        connection)."""
         if not self._search.rerank:
             return "off"
         if self._reranker is None:
             return "failed"
+        gone = getattr(self._reranker, "gone", None)
+        if callable(gone) and gone():
+            return "gone"
         cooling = getattr(self._reranker, "cooling", None)
         return "cooling" if callable(cooling) and cooling() else "ready"
 
