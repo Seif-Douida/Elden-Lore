@@ -20,6 +20,10 @@ Serving rules (the pipeline's rerank mode calls `score` in its worker thread und
     never. While it cools nothing is sent: RerankSkipped("cooling").
   - no splitting and no retries: one try, then today's order.
   - every answer missing: RerankSkipped("bad_scores").
+  - the backup (M7b): a second DmReranker on `BACKUP_MODEL`. Google's free limits are per
+    model, so it has its own budget and its own failure memory. The pipeline asks it only when
+    `backup_may_help` says so. It was level with `MODEL` on the same request and passages
+    (eval/preregistration-v7.md), and far above the boost order.
 """
 
 from __future__ import annotations
@@ -35,6 +39,7 @@ from core.fallback import HEALTH, ProviderRateLimitError, TierHealth, classify
 
 DECISIONS_URL = "https://generativelanguage.googleapis.com/v1beta/decisions"
 MODEL = "gemini-decision-1"
+BACKUP_MODEL = "gemini-decision-2"
 YES_INSTRUCTIONS = "Does passage [P{i}] help answer the question?"
 SCORE_INSTRUCTIONS = "How well does passage [P{i}] answer the question?"
 SCORE_LEVELS = ["does not help", "related or partly answers", "directly answers"]
@@ -48,8 +53,8 @@ DEFAULT_TPM = 40_000
 
 def build_request(query: str, texts: list[str], kinds, first: int = 1, model: str = MODEL) -> dict:
     """One request: the question and the passages labelled from `first`, one question per
-    passage and kind, keyed `<kind><label>`. Serving always uses `MODEL`; the evaluation may
-    name another decision model."""
+    passage and kind, keyed `<kind><label>`. Only the model id differs between `MODEL`, its
+    backup and the models the evaluation compares."""
     labels = range(first, first + len(texts))
     passages = "\n\n".join(f"[P{i}] {t}" for i, t in zip(labels, texts, strict=True))
     questions = {}
@@ -104,6 +109,15 @@ class RerankSkipped(Exception):
         super().__init__(reason)
 
 
+def backup_may_help(exc: BaseException) -> bool:
+    """Whether another model could still rank this question: the first one is over its budget,
+    paused, gone, or failed with a retryable error. The LOCKED fallback rule keeps 400/401/403
+    and bad responses out: they are ours to fix, and another model would hide them."""
+    if isinstance(exc, RerankSkipped):
+        return exc.reason in ("quota", "cooling")
+    return classify(exc) is not None
+
+
 class TokenBudget:
     """Estimated tokens sent in the last `window_s`, kept under `limit`. Never waits: a
     request that would overrun is refused and not recorded."""
@@ -139,14 +153,17 @@ class DmReranker:
         health: TierHealth | None = None,
         clock=time.monotonic,
         timeout_s: float = 5.0,
+        model: str = MODEL,
     ) -> None:
         self._key = api_key
         # One client for the process: keep-alive saves the TLS handshake (1.9 s cold for
         # Call 2). Its timeout only frees the worker of a call the pipeline stopped waiting for.
-        self._client = client or httpx.Client(timeout=timeout_s)
+        # The backup shares it, so its rare first call finds the connection open.
+        self.client = client or httpx.Client(timeout=timeout_s)
         self._budget = TokenBudget(tpm, clock=clock)
         self._health = health if health is not None else HEALTH
-        self.name = f"rerank:{MODEL}"
+        self._model = model
+        self.name = f"rerank:{model}"
 
     def cooling(self) -> bool:
         return self._health.blocked(self.name) is not None
@@ -168,9 +185,9 @@ class DmReranker:
         if not self._budget.try_take(estimate_tokens(texts, self.kinds)):
             raise RerankSkipped("quota")
         try:
-            resp = self._client.post(
+            resp = self.client.post(
                 DECISIONS_URL,
-                json=build_request(query, texts, self.kinds),
+                json=build_request(query, texts, self.kinds, model=self._model),
                 headers={"x-goog-api-key": self._key},
             )
         except Exception as exc:

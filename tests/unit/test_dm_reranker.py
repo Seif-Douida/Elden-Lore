@@ -13,6 +13,7 @@ from core.dm_reranker import (
     DmReranker,
     RerankSkipped,
     TokenBudget,
+    backup_may_help,
     build_request,
     estimate_tokens,
     parse_answers,
@@ -180,7 +181,7 @@ def test_a_body_that_is_not_json_raises():
 def test_over_the_budget_is_skipped_as_quota_and_nothing_is_sent():
     rr, sent, _, _ = api(lambda r: httpx.Response(200, json=answers(0.5)))
     rr_small = DmReranker(
-        "k", client=rr._client, tpm=100, health=TierHealth(), clock=Clock()
+        "k", client=rr.client, tpm=100, health=TierHealth(), clock=Clock()
     )  # same fake transport, a 100-token budget
     with pytest.raises(RerankSkipped) as e:
         rr_small.score("q", ["x" * 400])  # ~174 estimated tokens
@@ -225,3 +226,52 @@ def test_a_per_day_429_cools_until_the_quota_day_resets():
     with pytest.raises(DecisionError):
         rr.score("q", ["a"])
     assert health.snapshot()[rr.name]["kind"] == "quota_day"
+
+
+# ── the backup model (M7b) ───────────────────────────────────────────────────
+
+
+def test_a_second_model_has_its_own_id_name_budget_and_cooling():
+    # Google's free limits are per model, so neither model's failures or tokens touch the other's.
+    def handler(request):
+        if json.loads(request.content)["model"] == "gemini-decision-1":
+            return httpx.Response(503, text="unavailable")
+        return httpx.Response(200, json=answers(0.7))
+
+    first, sent, health, clock = api(handler)
+    second = DmReranker(
+        "k", client=first.client, tpm=100, health=health, clock=clock, model="gemini-decision-2"
+    )
+    assert (first.name, second.name) == ("rerank:gemini-decision-1", "rerank:gemini-decision-2")
+    with pytest.raises(DecisionError):
+        first.score("q", ["a"])
+    assert first.cooling() and not second.cooling()
+    assert second.score("q", ["a"]) == [0.7]
+    assert json.loads(sent[-1].content) == build_request(
+        "q", ["a"], ("yes",), model="gemini-decision-2"
+    )
+    with pytest.raises(RerankSkipped) as e:
+        second.score("q", ["a"])  # ~75 estimated tokens each: the second overruns its own 100
+    assert e.value.reason == "quota"
+
+
+@pytest.mark.parametrize(
+    ("exc", "helps"),
+    [
+        (RerankSkipped("quota"), True),
+        (RerankSkipped("cooling"), True),
+        (RerankSkipped("bad_scores"), False),
+        (DecisionError(404, "not found"), True),
+        (DecisionError(410, "gone"), True),
+        (DecisionError(429, "RESOURCE_EXHAUSTED"), True),
+        (DecisionError(503, "unavailable"), True),
+        (httpx.ConnectError("refused"), True),
+        # The LOCKED fallback rule: our own mistake (400/401/403) or a bad response stays put.
+        (DecisionError(400, "bad request"), False),
+        (DecisionError(401, "key"), False),
+        (DecisionError(403, "forbidden"), False),
+        (ValueError("not json"), False),
+    ],
+)
+def test_the_backup_is_only_for_a_limit_a_retryable_error_or_a_gone_model(exc, helps):
+    assert backup_may_help(exc) is helps

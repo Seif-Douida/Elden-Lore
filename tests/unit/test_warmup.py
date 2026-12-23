@@ -73,3 +73,22 @@ def test_warm_up_includes_one_rerank():
     assert len(reranker.calls) == 1
     off = Pipeline(router=FakeRouter(make_decision()), retriever=retriever)
     assert "rerank_ms" not in off.warm_up()
+
+
+def test_warm_up_asks_the_backup_once_even_when_the_first_model_fails():
+    # The backup is rarely used: asking it at startup lists a retired one in /health llm_gone.
+    from core.pipeline import SearchConfig
+    from tests.helpers import FakeReranker
+
+    first, backup = FakeReranker(raises=RuntimeError("down")), FakeReranker()
+    pipeline = Pipeline(
+        router=FakeRouter(make_decision()),
+        retriever=Retriever(model=FakeVectorModel(), client=FakeQdrantClient([]), collection="c"),
+        reranker=first,
+        backup_reranker=backup,
+        search=SearchConfig(rerank=True),
+    )
+    assert set(pipeline.warm_up()) == {"embed_ms", "qdrant_ms"}
+    assert len(first.calls) == len(backup.calls) == 1
+    backup.raises = RuntimeError("down")
+    pipeline.warm_up()  # never raises
