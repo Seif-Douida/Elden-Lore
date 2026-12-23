@@ -2,6 +2,14 @@
 # Certificates: automatic (Let's Encrypt, HTTP-01), so the DNS A record must point
 # at this VM and ports 80/443 must be reachable before the first start.
 # Server-Sent Events (text/event-stream) are flushed immediately by default.
+{
+	# An error log line holds the request's headers: keep other sites' keys out of it.
+	log default {
+		format filter {
+			request>headers>Api-Key delete
+		}
+	}
+}
 
 {$API_DOMAIN} {
 	reverse_proxy api:8080
@@ -11,3 +19,6 @@
 		format json
 	}
 }
+
+# Other projects on this VM: one file each in /opt/caddy-sites.
+import /etc/caddy/sites/*.caddy
