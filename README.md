@@ -54,7 +54,7 @@ Question
 
 **Design choices worth calling out**
 
-- **The reranker is a yes/no question.** A cross-encoder was tried first and dropped: it over-weighted vocabulary overlap. Measured on graded passages it did beat production (H3), so M7a tested rerankers again. The served one asks Google's decision model, for each of the 80 candidates, whether the passage answers the question; on 36 held-out questions it raised nDCG@8 from 0.56 to 0.77 (rule set before the run: [`preregistration-v6.md`](backend/eval/preregistration-v6.md), [findings](backend/eval/runs/20261216-1141_m7a_holdout_dm/findings.md)). Any failure, the 2 s limit or the free tier's per-minute budget falls back to the boost order.
+- **The reranker is a yes/no question.** A cross-encoder was tried first and dropped: it over-weighted vocabulary overlap. Measured on graded passages it did beat production (H3), so M7a tested rerankers again. The served one asks Google's decision model, for each of the 80 candidates, whether the passage answers the question; on 36 held-out questions it raised nDCG@8 from 0.56 to 0.77 (rule set before the run: [`preregistration-v6.md`](backend/eval/preregistration-v6.md), [findings](backend/eval/runs/20261216-1141_m7a_holdout_dm/findings.md)). If that model reaches its free limit, is retired or fails, a second decision model with its own limit ranks the question. If neither answers within 2 s, the question keeps the boost order.
 - **Index-based entity disambiguation.** When candidates are ambiguous, the LLM picks a *numbered* option and we map the index back to the exact string — so it's structurally impossible to paraphrase an entity name.
 - **Facets baked into the payload.** Weapon/armor/spell stat cards are parsed into flat, indexed facets so relational filtering and superlatives are exact.
 
@@ -102,12 +102,12 @@ pick:     gemini-decision-1 ─▶ the router chain
 
 ### Tests
 
-957 tests run in CI ([`ci.yml`](.github/workflows/ci.yml)) on every push and pull request.
-Counted on 2026-12-20:
+1,011 tests run in CI ([`ci.yml`](.github/workflows/ci.yml)) on every push and pull request.
+Counted on 2026-12-23:
 
 | Suite | Tests | What it covers |
 |---|---|---|
-| Backend unit | 869 | router guards, entity resolver, retriever filters, LLM fallback chain, API limits and identity, SSE events, eval metrics, the corpus build. No network, GPU, LLM or Qdrant. |
+| Backend unit | 923 | router guards, entity resolver, retriever filters, LLM fallback chain, API limits and identity, SSE events, eval metrics, the corpus build. No network, GPU, LLM or Qdrant. |
 | Backend integration | 28 | retrieval, and loading a corpus build into a new collection behind an alias, against a real Qdrant; the daily budget and retention against a real Postgres |
 | Server without torch | 26 | the API imports without the data-pipeline libraries; ONNX query vectors match committed PyTorch reference vectors |
 | Frontend unit (Vitest) | 18 | the SSE parser, the visitor id, error messages |
@@ -258,6 +258,12 @@ so the grader is the stricter of the two; corrected for that difference, the gai
 (+0.199 [+0.124, +0.275]). Answer level, on the 67 questions of `sets/v1.json`
 ([gate 5](backend/eval/runs/20261220-1316_m7a-rerank/gate5.md)): 8 answers better, 4 worse,
 the rest the same; median time to the full answer 3.1 s → 3.4 s.
+
+Google later released a second decision model. On the same 162 questions, under a rule committed
+before the run ([`preregistration-v7.md`](backend/eval/preregistration-v7.md)), the two were too
+close to call (nDCG@8 0.729 against 0.718,
+[findings](backend/eval/runs/20261223-2249_m7b_swap/findings.md)). The first model stays, and the
+second is its backup.
 
 ---
 
