@@ -205,7 +205,13 @@ def latest(audit_rows: list[dict]) -> dict[tuple[str, str], int]:
 
 def last_actions(audit_rows: list[dict]) -> dict[tuple[str, str], int | str]:
     """(qid, unit) → the maintainer's last answer, "skip" included (shown on going back)."""
-    return {(r["qid"], r["unit"]): "skip" if r.get("skip") else r["grade"] for r in audit_rows}
+
+    def said(r: dict) -> int | str:
+        if r.get("skip"):
+            return "skip"
+        return ("yes" if r["yes"] else "no") if "yes" in r else r["grade"]
+
+    return {(r["qid"], r["unit"]): said(r) for r in audit_rows}
 
 
 def answer_row(item: tuple[str, str], grade: int | None) -> dict:
@@ -216,6 +222,15 @@ def answer_row(item: tuple[str, str], grade: int | None) -> dict:
         row["skip"] = True
     else:
         row["grade"] = grade
+    return row
+
+
+def yes_no_row(item: tuple[str, str], yes: bool | None) -> dict:
+    """One line of a yes/no audit file (v7): true, false, or a skip when `yes` is None."""
+    row = answer_row(item, None)
+    if yes is not None:
+        del row["skip"]
+        row["yes"] = yes
     return row
 
 

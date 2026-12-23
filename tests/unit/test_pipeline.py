@@ -809,3 +809,198 @@ def test_the_kill_switch_never_calls_the_decision_model(monkeypatch):
     assert pipe._reranker is None and pipe.reranker_state() == "off"
     res = pipe.retrieve_for("q", decision)
     assert titles(res.chunks) == ["F"] and "rerank_ms" not in res.timings
+
+
+# ── the backup reranker (M7b) ────────────────────────────────────────────────
+
+import json  # noqa: E402
+import logging  # noqa: E402
+
+import httpx  # noqa: E402
+
+import core.pipeline as pipeline_mod  # noqa: E402
+from core.decisions import DecisionError  # noqa: E402
+from core.fallback import TierHealth  # noqa: E402
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    """The backup needs a second left of the 2 s limit; the tests use hundredths."""
+    monkeypatch.setattr(pipeline_mod, "BACKUP_MIN_LEFT_S", 0.05)
+
+
+def backed_up(primary, backup, timeout_ms=2000):
+    decision = make_decision()
+    pool = [[make_chunk("F1"), make_chunk("F2")], [make_chunk("U1")]]
+    retriever = FakeRetriever(retrieve_results=pool * 2)  # enough for two questions
+    pipe = Pipeline(
+        router=FakeRouter(decision),
+        retriever=retriever,
+        reranker=primary,
+        backup_reranker=backup,
+        search=SearchConfig(rerank=True, timeout_ms=timeout_ms),
+    )
+    return pipe, decision
+
+
+def last_first():
+    """Scores the pool in reverse, so its order can't be mistaken for the boost order."""
+    return FakeReranker(scores=lambda q, ps: [float(i) for i in range(len(ps))])
+
+
+OLD_ORDER, BACKUP_ORDER = ["F1", "F2", "U1"], ["U1", "F2", "F1"]
+
+
+@pytest.mark.parametrize("reason", ["quota", "cooling"])
+def test_the_backup_ranks_when_the_first_model_is_over_its_limit_or_paused(reason, caplog):
+    primary, backup = FakeReranker(raises=RerankSkipped(reason)), last_first()
+    pipe, decision = backed_up(primary, backup)
+    with caplog.at_level(logging.INFO, logger="core.pipeline"):
+        res = pipe.retrieve_for("q", decision)
+    assert titles(res.chunks) == BACKUP_ORDER
+    assert backup.calls == primary.calls  # the same question and passages
+    assert f"rerank backup: {reason}" in res.notes
+    assert not any(n.startswith("rerank fallback") for n in res.notes)
+    done = next(r for r in caplog.records if r.getMessage() == "rerank.done")
+    assert done.fields["backup_for"] == reason
+
+
+def test_the_backup_is_not_asked_when_the_first_model_answers(caplog):
+    backup = FakeReranker()
+    pipe, decision = backed_up(last_first(), backup)
+    with caplog.at_level(logging.INFO, logger="core.pipeline"):
+        res = pipe.retrieve_for("q", decision)
+    assert titles(res.chunks) == BACKUP_ORDER and backup.calls == [] and res.notes == []
+    done = next(r for r in caplog.records if r.getMessage() == "rerank.done")
+    assert done.fields["backup_for"] is None
+
+
+@pytest.mark.parametrize(
+    ("primary", "reason"),
+    [
+        (FakeReranker(raises=DecisionError(400, "bad request")), "error"),
+        (FakeReranker(raises=DecisionError(403, "forbidden")), "error"),
+        (FakeReranker(raises=RerankSkipped("bad_scores")), "bad_scores"),
+        (FakeReranker(scores=[1.0]), "bad_scores"),
+    ],
+)
+def test_our_own_error_or_a_bad_answer_does_not_go_to_the_backup(primary, reason):
+    backup = last_first()
+    pipe, decision = backed_up(primary, backup)
+    res = pipe.retrieve_for("q", decision)
+    assert titles(res.chunks) == OLD_ORDER and backup.calls == []
+    assert f"rerank fallback: {reason}" in res.notes
+
+
+def test_a_slow_first_model_leaves_no_time_for_the_backup(quick):
+    backup = last_first()
+    pipe, decision = backed_up(FakeReranker(sleep_s=0.3), backup, timeout_ms=100)
+    res = pipe.retrieve_for("q", decision)
+    assert titles(res.chunks) == OLD_ORDER and backup.calls == []
+    assert "rerank fallback: timeout" in res.notes
+
+
+def test_a_late_failure_does_not_start_the_backup():
+    # 1.05 s limit, the failure takes 0.1 s: under the 1 s the backup needs.
+    backup = last_first()
+    late = FakeReranker(raises=DecisionError(503, "unavailable"), sleep_s=0.1)
+    pipe, decision = backed_up(late, backup, timeout_ms=1050)
+    res = pipe.retrieve_for("q", decision)
+    assert titles(res.chunks) == OLD_ORDER and backup.calls == []
+    assert "rerank fallback: error" in res.notes
+
+
+def test_both_tries_share_one_limit(quick):
+    # The first try uses 0.1 s of 0.25 s; the backup may only take what is left.
+    first = FakeReranker(raises=DecisionError(503, "unavailable"), sleep_s=0.1)
+    pipe, decision = backed_up(first, FakeReranker(sleep_s=0.6), timeout_ms=250)
+    res = pipe.retrieve_for("q", decision)
+    assert titles(res.chunks) == OLD_ORDER
+    assert "rerank fallback: error (backup: timeout)" in res.notes
+    assert res.timings["rerank_ms"] < 400
+
+
+def test_both_models_unavailable_is_the_old_order():
+    pipe, decision = backed_up(
+        FakeReranker(raises=RerankSkipped("quota")), FakeReranker(raises=RerankSkipped("quota"))
+    )
+    res = pipe.retrieve_for("q", decision)
+    assert titles(res.chunks) == OLD_ORDER
+    assert "rerank fallback: quota (backup: quota)" in res.notes
+
+
+def dm_pair(handler, **search):
+    """The production wiring of both decision models on a fake API."""
+    sent = []
+
+    def record(request):
+        body = json.loads(request.content)
+        sent.append(body["model"])
+        return handler(body)
+
+    health = TierHealth()
+    client = httpx.Client(transport=httpx.MockTransport(record))
+    first = DmReranker("k", client=client, health=health)
+    second = DmReranker("k", client=client, health=health, model="gemini-decision-2")
+    pipe, decision = backed_up(first, second, **search)
+    return pipe, decision, sent, health
+
+
+def yes_reversed(body):
+    n = len(body["questions"])
+    yes = {f"yes{i}": {"type": "noul", "noul": i / 10} for i in range(1, n + 1)}
+    return httpx.Response(200, json={"answers": yes})
+
+
+@pytest.mark.parametrize(
+    ("status", "kind"), [(404, "gone"), (429, "rate_limited"), (503, "unavailable")]
+)
+def test_the_question_that_meets_the_failure_is_saved_and_the_next_goes_straight(status, kind):
+    def handler(body):
+        if body["model"] == "gemini-decision-1":
+            return httpx.Response(status, text="no")
+        return yes_reversed(body)
+
+    pipe, decision, sent, health = dm_pair(handler)
+    assert pipe.reranker_state() == "ready"
+    for _ in range(2):
+        assert titles(pipe.retrieve_for("q", decision).chunks) == BACKUP_ORDER
+    assert sent == ["gemini-decision-1", "gemini-decision-2", "gemini-decision-2"]
+    assert health.snapshot()["rerank:gemini-decision-1"]["kind"] == kind
+    # A retired first model stays listed (the uptime `models` issue), though questions are served.
+    assert ("rerank:gemini-decision-1" in health.gone()) is (status == 404)
+    assert pipe.reranker_state() == "backup"
+
+
+def test_the_state_is_the_first_models_when_the_backup_is_out_too():
+    pipe, decision, _, health = dm_pair(lambda body: httpx.Response(503, text="no"))
+    pipe.retrieve_for("q", decision)
+    assert set(health.snapshot()) == {"rerank:gemini-decision-1", "rerank:gemini-decision-2"}
+    assert pipe.reranker_state() == "cooling"
+
+
+def test_the_backup_setting(monkeypatch):
+    monkeypatch.delenv("RERANK_BACKUP_MODEL", raising=False)
+    assert SearchConfig.from_env().backup_model == "gemini-decision-2"
+    monkeypatch.setenv("RERANK_BACKUP_MODEL", "")
+    assert SearchConfig.from_env().backup_model is None  # empty = off
+    assert SearchConfig().backup_model is None  # the eval compares one model at a time
+
+
+def _loaded(monkeypatch, **search):
+    monkeypatch.setattr(pipeline_mod._llm, "GOOGLE_API_KEY", "k")
+    cfg = SearchConfig(rerank=True, model="dmyes", **search)
+    return Pipeline(FakeRouter(make_decision()), FakeRetriever(), search=cfg)
+
+
+def test_the_backup_is_loaded_beside_the_decision_model(monkeypatch):
+    pipe = _loaded(monkeypatch, backup_model="gemini-decision-2", tpm=30_000)
+    assert pipe._backup.name == "rerank:gemini-decision-2"
+    assert pipe._backup.client is pipe._reranker.client  # one warm connection for both
+    assert pipe._backup._budget is not pipe._reranker._budget
+
+
+@pytest.mark.parametrize("backup_model", [None, "gemini-decision-1"])
+def test_no_backup_when_off_or_the_same_model(monkeypatch, backup_model):
+    # The same model twice would spend its one limit twice.
+    assert _loaded(monkeypatch, backup_model=backup_model)._backup is None

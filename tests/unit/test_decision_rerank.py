@@ -11,10 +11,13 @@ import pytest
 from eval.decision_rerank import (
     DecisionReranker,
     TokenPacer,
+    arm_name,
+    ask_order,
     build_request,
     merge_row,
     parse_answers,
     rank_scores,
+    score_key,
     split_parts,
 )
 
@@ -195,3 +198,57 @@ def test_merge_row_copies_production_and_the_cross_encoder_lists_for_those_pools
     }
     assert row["fallback"]["rr_f40_dmyes_p0_actual"] is True
     assert row["pool_sizes"] == {"f40_actual": 39}
+
+
+# ── two models on the same pools (v7) ────────────────────────────────────────
+
+
+def test_each_model_has_its_own_arm_and_decision_1_keeps_its_name():
+    assert arm_name("fu40", "gemini-decision-1", "yes") == "rr_fu40_dmyes_p0_actual"
+    assert arm_name("fu40", "gemini-decision-2", "yes") == "rr_fu40_dm2yes_p0_actual"
+    with pytest.raises(KeyError):
+        arm_name("fu40", "gemini-decision-9", "yes")
+
+
+def test_a_saved_score_without_a_model_is_decision_1s():
+    old = {"qid": "q1", "pool": "fu40"}
+    assert score_key(old) == ("q1", "fu40", "gemini-decision-1")
+    assert score_key({**old, "model": "gemini-decision-2"}) == ("q1", "fu40", "gemini-decision-2")
+
+
+def test_the_model_asked_first_alternates_by_question():
+    models = ["d1", "d2"]
+    assert [ask_order(models, i) for i in range(3)] == [["d1", "d2"], ["d2", "d1"], ["d1", "d2"]]
+    assert ask_order(["d1"], 1) == ["d1"]
+
+
+def test_reranker_sends_its_model_and_counts_retries():
+    sent = []
+
+    def handler(request):
+        sent.append(json.loads(request.content)["model"])
+        return httpx.Response(503, text="busy") if len(sent) == 1 else _ok(request)
+
+    clock = FakeClock()
+    rr = DecisionReranker(
+        "k",
+        client=_client(handler),
+        kinds=("yes",),
+        clock=clock.time,
+        sleep=clock.sleep,
+        model="gemini-decision-2",
+    )
+    _, meta = rr.score_pool("q", ["a"])
+    assert sent == ["gemini-decision-2"] * 2
+    assert meta["retries"] == {"503": 1}
+
+
+def test_two_models_can_share_one_token_budget():
+    clock = FakeClock()
+    pacer = TokenPacer(limit=200, window_s=60, clock=clock.time, sleep=clock.sleep)
+    kw = {"client": _client(_ok), "kinds": ("yes",), "clock": clock.time, "sleep": clock.sleep}
+    DecisionReranker("k", pacer=pacer, **kw).score_pool("q", ["a"])  # 123 tokens
+    assert clock.slept == []
+    other = DecisionReranker("k", pacer=pacer, model="gemini-decision-2", **kw)
+    other.score_pool("q", ["x" * 200])  # 20 + 50 + 4 + 50 = 124: waits for the window
+    assert clock.now == pytest.approx(60, abs=0.01)

@@ -17,8 +17,10 @@ Rules (decided from stress-test evidence):
     link-graph neighbourhood of the routed entity), duplicate texts dropped keeping the
     filtered copy; a reranker orders it and it is cut to k. The served reranker is the
     decision model (RERANK_MODEL=dmyes, core/dm_reranker.py); the ONNX cross-encoders
-    remain for the eval. Any failure (no model, error, timeout, wrong scores, the
-    free-tier budget, a 429 cooling) falls back to today's order, with a note.
+    remain for the eval. When the decision model is over its free-tier budget, paused,
+    retired or fails fast, a second one (RERANK_BACKUP_MODEL) ranks the question in what is
+    left of the same time limit. Any other failure (no model, error, timeout, wrong scores),
+    or both models out, falls back to today's order, with a note.
 
 Output bundles the chunks with the routing decision and diagnostics, ready for
 the generation layer to build a prompt.
@@ -36,7 +38,14 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 from core import llm as _llm
-from core.dm_reranker import DEFAULT_TPM, DmReranker, RerankSkipped
+from core.dm_reranker import (
+    BACKUP_MODEL,
+    DEFAULT_TPM,
+    MODEL,
+    DmReranker,
+    RerankSkipped,
+    backup_may_help,
+)
 from core.reranker import RERANK_MODELS, OnnxReranker
 from core.retriever import RetrievedChunk, Retriever
 from core.router import ResolvedDecision, Router
@@ -218,6 +227,9 @@ class PipelineResult:
 
 _FALSE = {"0", "false", "no", "off"}
 DM_MODEL = "dmyes"  # the decision model's yes/no question (serving addendum 2026-12-14)
+# The backup is asked only with this much of the time limit left: on a laptop its median answer
+# took 0.9 s (eval/runs/20261223-2249_m7b_swap), so a shorter wait mostly wastes its tokens.
+BACKUP_MIN_LEFT_S = 1.0
 
 
 @dataclass(frozen=True)
@@ -235,6 +247,7 @@ class SearchConfig:
     timeout_ms: int = 2000  # past this the request gets today's order
     threads: int | None = None  # ONNX intra-op threads (None = runtime default)
     tpm: int = DEFAULT_TPM  # the decision model's estimated tokens per rolling minute
+    backup_model: str | None = None  # a second decision model (its own tpm), None = no backup
 
     @classmethod
     def from_env(cls) -> SearchConfig:
@@ -246,6 +259,8 @@ class SearchConfig:
             timeout_ms=int(os.getenv("RERANK_TIMEOUT_MS") or 2000),
             threads=int(os.getenv("RERANK_THREADS") or 0) or None,
             tpm=int(os.getenv("RERANK_TPM") or DEFAULT_TPM),
+            # Unset = the default backup; set but empty = no backup.
+            backup_model=os.getenv("RERANK_BACKUP_MODEL", BACKUP_MODEL).strip() or None,
         )
 
 
@@ -313,6 +328,7 @@ class Pipeline:
         reranker=None,
         search: SearchConfig | None = None,
         graph=None,
+        backup_reranker=None,
     ) -> None:
         # Optional injection points for tests; defaults are the production wiring.
         self._router = router if router is not None else Router()
@@ -320,10 +336,12 @@ class Pipeline:
         self._search = search if search is not None else SearchConfig.from_env()
         self._graph = graph  # has neighbourhood(entities) -> list[url] (eval only)
         self._reranker = reranker
+        self._backup = backup_reranker
         self._reranker_failed = False
         if reranker is None and self._search.rerank:
             try:
                 self._reranker = self._load_reranker(self._search)
+                self._backup = self._load_backup(self._search, self._reranker)
             except Exception:
                 log.exception("reranker.load_failed")
                 self._reranker_failed = True
@@ -336,26 +354,52 @@ class Pipeline:
             return DmReranker(_llm.GOOGLE_API_KEY, tpm=search.tpm)
         return OnnxReranker(RERANK_MODELS[search.model], threads=search.threads)
 
+    @staticmethod
+    def _load_backup(search: SearchConfig, first) -> DmReranker | None:
+        """The second decision model. Never the first one again: that would spend its one
+        free limit twice."""
+        if search.model != DM_MODEL or not search.backup_model:
+            return None
+        if search.backup_model == MODEL:
+            log.warning("rerank.backup_ignored", extra={"fields": {"model": MODEL}})
+            return None
+        return DmReranker(
+            _llm.GOOGLE_API_KEY, client=first.client, tpm=search.tpm, model=search.backup_model
+        )
+
     def reranker_state(self) -> str:
         """ "off" (rerank mode not configured), "ready", "failed" (didn't load: every
         request gets today's order), "gone" (the decision model answered 404/410 and hasn't
-        answered since) or "cooling" (skipped for now after a 429, 5xx, timeout or lost
-        connection)."""
+        answered since), "cooling" (skipped for now after a 429, 5xx, timeout or lost
+        connection) or "backup" (gone or cooling, and the backup model ranks instead)."""
         if not self._search.rerank:
             return "off"
         if self._reranker is None:
             return "failed"
-        gone = getattr(self._reranker, "gone", None)
+        state = self._availability(self._reranker)
+        if state != "ready" and self._backup and self._availability(self._backup) == "ready":
+            return "backup"
+        return state
+
+    @staticmethod
+    def _availability(reranker) -> str:
+        gone = getattr(reranker, "gone", None)
         if callable(gone) and gone():
             return "gone"
-        cooling = getattr(self._reranker, "cooling", None)
+        cooling = getattr(reranker, "cooling", None)
         return "cooling" if callable(cooling) and cooling() else "ready"
 
     def warm_up(self) -> dict[str, int]:
         """Warm the retrieval path before serving (see Retriever.warm_up), and the
         reranker's first call when it serves (for the decision model: one tiny request
-        that opens the connection). A failing reranker warm-up only logs."""
+        that opens the connection). A failing reranker warm-up only logs. The backup is asked
+        once too: it is rarely used, so this is what lists a retired one in /health llm_gone."""
         timings = self._retriever.warm_up()
+        if self._backup is not None:
+            try:
+                self._backup.score("warm up", ["warm up"])
+            except Exception:
+                log.warning("rerank.backup_warmup_failed", exc_info=True)
         if self.reranker_state() == "ready":
             t0 = time.perf_counter()
             try:
@@ -486,35 +530,61 @@ class Pipeline:
             return result
         query = decision.retrieval_query or question
         t0 = time.perf_counter()
-        scores, reason = self._score(query, [c.chunk.text for c in pool], search)
+        texts = [c.chunk.text for c in pool]
+        scores, reason, backup_for = self._score(query, texts, search)
         result.timings["rerank_ms"] = int((time.perf_counter() - t0) * 1000)
         if reason:
             result.notes.append(f"rerank fallback: {reason}")
             log.warning("rerank.fallback", extra={"fields": {"reason": reason}})
             result.chunks = fallback_order(pool, k)
         else:
+            ranked_by = self._backup if backup_for else self._reranker
+            fields = {
+                "model": getattr(ranked_by, "name", type(ranked_by).__name__),
+                "backup_for": backup_for,
+                "rerank_ms": result.timings["rerank_ms"],
+            }
+            log.info("rerank.done", extra={"fields": fields})
+            if backup_for:
+                result.notes.append(f"rerank backup: {backup_for}")
             result.chunks = order_pool(pool, scores, k, result.search_entities, search.entity_prior)
         return result
 
     def _score(self, query: str, texts: list[str], search: SearchConfig):
-        """(scores, None) or (None, reason): off | failed | timeout | error | bad_scores,
-        or the decision model's own quota | cooling | bad_scores."""
+        """(scores, reason, backup_for). reason (None = ranked): off | failed | timeout | error |
+        bad_scores, or the decision model's own quota | cooling | bad_scores. backup_for: why
+        the first model didn't rank, when the backup did. Both share one time limit."""
         if self._reranker is None:
-            return None, ("failed" if self._reranker_failed else "off")
-        future = _RERANK_POOL.submit(self._reranker.score, query, texts)
+            return None, ("failed" if self._reranker_failed else "off"), None
+        deadline = time.perf_counter() + search.timeout_ms / 1000
+        scores, reason, exc = self._ask(self._reranker, query, texts, search.timeout_ms / 1000)
+        if reason is None or self._backup is None or exc is None or not backup_may_help(exc):
+            return scores, reason, None
+        left = deadline - time.perf_counter()
+        if left < BACKUP_MIN_LEFT_S:
+            return None, reason, None
+        scores, backup_reason, _ = self._ask(self._backup, query, texts, left)
+        if backup_reason:
+            return None, f"{reason} (backup: {backup_reason})", None
+        return scores, None, reason
+
+    @staticmethod
+    def _ask(reranker, query: str, texts: list[str], seconds: float):
+        """(scores, None, None) or (None, reason, the error; None after a timeout or bad scores)."""
+        future = _RERANK_POOL.submit(reranker.score, query, texts)
         try:
-            scores = future.result(timeout=search.timeout_ms / 1000)
+            scores = future.result(timeout=seconds)
         except TimeoutError:
             future.cancel()  # no-op once running; the late result is simply never read
-            return None, "timeout"
+            return None, "timeout", None
         except RerankSkipped as e:
-            return None, e.reason
-        except Exception:
+            return None, e.reason, e
+        except Exception as e:
             log.exception("rerank.error")
-            return None, "error"
+            return None, "error", e
         if len(scores) != len(texts) or not all(math.isfinite(s) for s in scores):
-            return None, "bad_scores"
-        return scores, None
+            return None, "bad_scores", None
+        return scores, None, None
 
     def _plan(self, question, decision, k, boost) -> _Plan:
         notes: list[str] = []

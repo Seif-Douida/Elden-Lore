@@ -62,6 +62,15 @@ INSTRUCTIONS = (  # shown verbatim by the audit app too
 )
 
 
+# v7's yes/no audit (eval/model_swap.py): the rubric's line for a 2, as a question.
+YES_NO_QUESTION = (
+    "Does this passage state the answer to the question, or a necessary part of it?\n\n"
+    "For a multi-part question, one part counts. For a count or list question, a section that "
+    "lists or counts them counts. On topic without the answer is a No. Judge the passage on its "
+    "own, by what its text says."
+)
+
+
 # ── pooling and batching ─────────────────────────────────────────────────────
 
 

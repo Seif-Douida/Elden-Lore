@@ -1,0 +1,85 @@
+{
+ "kind": "retrieval-v2-dm",
+ "label": "m7b_test",
+ "updated": "2026-12-23T21:53:54+00:00",
+ "source_run": "backend/eval/runs/20261216-1143_m7a_test_new",
+ "question_set": {
+  "path": "backend/eval/sets/v2.json",
+  "sha256": "c85eab8d1c1eff709849a7226ee06bafdb0b6fb9a717b8f181eb206693d97fa4",
+  "n": 42,
+  "split": "test"
+ },
+ "routing": {
+  "path": "backend/eval/routing/20261203-1603/decisions.jsonl",
+  "sha256": "06b51f9f2430077ccef8b0524ab21249edf89df9f43bcc4b80e32742e352d3b6",
+  "repeat": 1,
+  "used": [
+   "actual"
+  ]
+ },
+ "units": {
+  "payloads": "data_pipeline/data/builds/m7a_20261215/embeddings/payloads.jsonl",
+  "payloads_sha256": "df6b3c7a67ae590ebfecae4c75fe207e93014b0052f5a33d0391e3dbaffc8d5b",
+  "chunks": 41876,
+  "sections": 33220,
+  "units": 27912
+ },
+ "depth": 20,
+ "decision_model": {
+  "model": "gemini-decision-1,gemini-decision-2",
+  "url": "https://generativelanguage.googleapis.com/v1beta/decisions",
+  "key_env": "GOOGLE_API_KEY_EVAL",
+  "yes_instructions": "Does passage [P{i}] help answer the question?",
+  "score_instructions": "How well does passage [P{i}] answer the question?",
+  "score_levels": [
+   "does not help",
+   "related or partly answers",
+   "directly answers"
+  ],
+  "max_request_tokens": 40000,
+  "tpm_limit": 45000,
+  "budget": "per model"
+ },
+ "pools": {
+  "fu40": [
+   "yes"
+  ]
+ },
+ "system": {
+  "git": {
+   "sha": "9f6834c1706343b2851dc6d4b2dc371dbf3be654",
+   "branch": "feat/m7b-decision-2",
+   "system_dirty": false,
+   "dirty_paths": []
+  },
+  "corpus": {
+   "collection": "elden_ring_m7a_20261215",
+   "points": 41876,
+   "published_snapshot_sha256": "9319e49a64e596cc5100d3f8d20bb216c9191f3582538aab0098fd5730782e68"
+  },
+  "embedder": {
+   "model": "BAAI/bge-base-en-v1.5",
+   "revision": "a5beb1e3e68b9ab74eb54cfd186867f64f240e1a"
+  },
+  "llm": {
+   "tiers": [
+    "gen:gemini-3.5-flash-lite",
+    "gen:gemini-3.1-flash-lite",
+    "gen:gemini-2.5-flash-lite",
+    "gen:gemini-2.5-flash",
+    "gen:gemma-4-26b-a4b-it",
+    "gen:gemma-4-31b-it",
+    "router:gemini-3.5-flash-lite",
+    "router:gemini-3.1-flash-lite",
+    "router:gemini-2.5-flash-lite",
+    "router:gemma-4-26b-a4b-it",
+    "router:gemma-4-31b-it",
+    "call2:gemini-decision-1"
+   ]
+  },
+  "machine": {
+   "platform": "Windows-10-10.0.19045-SP0",
+   "python": "3.12.12"
+  }
+ }
+}
