@@ -32,13 +32,14 @@ services:
       API_DOMAIN: ${API_DOMAIN:?set API_DOMAIN}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - /opt/caddy-sites:/etc/caddy/sites:ro # other projects' sites
       - caddy_data:/data # certificates: keep this volume
       - caddy_config:/config
     depends_on:
       - api
     mem_limit: 128m
     logging: *logging
-    networks: [elden]
+    networks: [elden, edge]
 
   api:
     image: *api-image
@@ -134,6 +135,9 @@ services:
 
 networks:
   elden: {}
+  # Caddy meets other projects' containers here; nothing else of this stack joins it.
+  edge:
+    name: edge
 
 volumes:
   caddy_data:
