@@ -46,9 +46,10 @@ MISSING = -1.0
 DEFAULT_TPM = 40_000
 
 
-def build_request(query: str, texts: list[str], kinds, first: int = 1) -> dict:
+def build_request(query: str, texts: list[str], kinds, first: int = 1, model: str = MODEL) -> dict:
     """One request: the question and the passages labelled from `first`, one question per
-    passage and kind, keyed `<kind><label>`."""
+    passage and kind, keyed `<kind><label>`. Serving always uses `MODEL`; the evaluation may
+    name another decision model."""
     labels = range(first, first + len(texts))
     passages = "\n\n".join(f"[P{i}] {t}" for i, t in zip(labels, texts, strict=True))
     questions = {}
@@ -62,7 +63,7 @@ def build_request(query: str, texts: list[str], kinds, first: int = 1) -> dict:
                 "criteria": SCORE_LEVELS,
             }
     return {
-        "model": MODEL,
+        "model": model,
         "input": [{"type": "text", "text": f"Question: {query}\n\nPassages:\n\n{passages}"}],
         "questions": questions,
     }

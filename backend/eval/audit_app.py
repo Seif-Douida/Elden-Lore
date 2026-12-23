@@ -20,6 +20,8 @@ word for word and never the grader's grade or reason.
   #   --base-lists <base run>/lists.jsonl --base-payloads <elden_ring payloads>
   #   --new-lists <new run>/lists.jsonl --new-arm rr_fu40_dmyes_p0_actual
   #   --new-payloads <final payloads> --seed 20261216 --out eval/qrels/holdout1_audit.jsonl`
+  # v7 yes/no audit (eval/model_swap.py, a frozen sample over two question sets): see the
+  #   command there; `--yes-no` asks only whether the passage states the answer (Y / N keys)
 
 Keys: 0 / 1 / 2 grade, S skip, B back, N next unanswered. Streamlit is not a project
 dependency: it stays out of uv.lock, so the evaluation's manifests stay clean. Settings
@@ -53,8 +55,9 @@ from eval.audit import (  # noqa: E402
     passage,
     sample,
     two_run_draw,
+    yes_no_row,
 )
-from eval.grade import INSTRUCTIONS, QRELS, read_jsonl  # noqa: E402
+from eval.grade import INSTRUCTIONS, QRELS, YES_NO_QUESTION, read_jsonl  # noqa: E402
 from eval.questionset import SET_V2, load_set  # noqa: E402
 from eval.sections import DEFAULT_PAYLOADS, load_units  # noqa: E402
 
@@ -63,6 +66,7 @@ GRADE_BUTTONS = (
     (1, "1 · on topic, no answer"),
     (2, "2 · states the answer"),
 )
+YES_NO_BUTTONS = ((True, "Yes", "Y"), (False, "No", "N"))
 FRESH_S = 120  # a labels file changed this recently may still be growing
 
 
@@ -71,7 +75,8 @@ def _args() -> argparse.Namespace:
     ap.add_argument("--qrels", type=Path, action="append")
     ap.add_argument("--out", type=Path, default=AUDIT)
     ap.add_argument("--n", type=int, default=N_AUDIT)
-    ap.add_argument("--set", type=Path, default=SET_V2)
+    ap.add_argument("--set", type=Path, action="append", help="repeatable")
+    ap.add_argument("--yes-no", action="store_true", help="v7: only yes / no")
     ap.add_argument("--payloads", type=Path, default=DEFAULT_PAYLOADS)
     ap.add_argument("--exclude", type=Path, action="append")
     ap.add_argument("--only-new-units", type=Path, metavar="OLD_PAYLOADS")
@@ -86,15 +91,15 @@ def _units(payloads: str):
 
 
 @st.cache_resource
-def _questions(path: str) -> dict:
-    return {q["id"]: q for q in load_set(Path(path))["questions"]}
+def _questions(paths: tuple[str, ...]) -> dict:
+    return {q["id"]: q for p in paths for q in load_set(Path(p))["questions"]}
 
 
-def _answer(items: list, out: Path, grade: int | None) -> None:
+def _answer(items: list, out: Path, answer, row=answer_row) -> None:
     i = st.session_state.i
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(answer_row(items[i], grade)) + "\n")
+        f.write(json.dumps(row(items[i], answer)) + "\n")
     answered = {(r["qid"], r["unit"]) for r in read_jsonl(out)}
     st.session_state.i = next_open(items, answered, i + 1)
 
@@ -118,6 +123,8 @@ def _box(inner: str) -> str:
 def main() -> None:
     args = _args()
     qrels = args.qrels or [QRELS]
+    sets = tuple(str(p) for p in args.set or [SET_V2])
+    row = yes_no_row if args.yes_no else answer_row
     st.set_page_config(page_title="Grader audit", layout="centered")
 
     missing = missing_two_run_options(args)
@@ -133,7 +140,7 @@ def main() -> None:
                 args.base_arm,
                 read_jsonl(args.new_lists),
                 args.new_arm,
-                _questions(str(args.set)),
+                _questions(sets),
                 n=args.n,
                 seed=args.seed,
                 exclude=audited(args.exclude) if args.exclude else frozenset(),
@@ -175,7 +182,7 @@ def main() -> None:
     qid, uid = items[i]
     side = st.session_state["audit_sides"].get(items[i])  # two runs: the corpus that listed it
     payloads = {"base": args.base_payloads, "new": args.new_payloads}.get(side, args.payloads)
-    q, p = _questions(str(args.set))[qid], passage(_units(str(payloads))[uid])
+    q, p = _questions(sets)[qid], passage(_units(str(payloads))[uid])
     st.caption(f"Passage {i + 1} of {len(items)}")
     if q.get("history"):
         st.html(
@@ -201,26 +208,30 @@ def main() -> None:
         st.info(f"Your earlier answer: {'skipped' if previous == 'skip' else previous}")
     st.html(
         '<div style="opacity:.8;font-size:.9em;white-space:pre-wrap">'
-        f"{html.escape(INSTRUCTIONS)}</div>"
+        f"{html.escape(YES_NO_QUESTION if args.yes_no else INSTRUCTIONS)}</div>"
     )
-    cols = st.columns(len(GRADE_BUTTONS))
-    for col, (grade, label) in zip(cols, GRADE_BUTTONS, strict=True):
+    buttons = (
+        [(answer, label, key, label.lower()) for answer, label, key in YES_NO_BUTTONS]
+        if args.yes_no
+        else [(grade, label, str(grade), grade) for grade, label in GRADE_BUTTONS]
+    )
+    for col, (answer, label, key, said) in zip(st.columns(len(buttons)), buttons, strict=True):
         col.button(
             label,
             on_click=_answer,
-            args=(items, args.out, grade),
-            shortcut=str(grade),
+            args=(items, args.out, answer, row),
+            shortcut=key,
             width="stretch",
-            type="primary" if previous == grade else "secondary",
+            type="primary" if previous == said else "secondary",
         )
     nav = st.columns(3)
-    nav[0].button("Skip", on_click=_answer, args=(items, args.out, None), shortcut="S")
+    nav[0].button("Skip", on_click=_answer, args=(items, args.out, None, row), shortcut="S")
     nav[1].button("Back", on_click=_back, shortcut="B", disabled=i == 0)
     nav[2].button(
         "Next unanswered",
         on_click=_forward,
         args=(items, args.out),
-        shortcut="N",
+        shortcut="Right" if args.yes_no else "N",  # N answers "No" there
         disabled=previous is None,
     )
 

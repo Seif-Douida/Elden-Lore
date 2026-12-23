@@ -50,6 +50,7 @@ PREREG_FILES = (
     "backend/eval/preregistration-v4.md",  # v4: the M4 corpus under rule C
     "backend/eval/preregistration-v5.md",  # v5: the M4c corpus, rule C + test gate
     "backend/eval/preregistration-v6.md",  # v6: M7a on the holdout, holdout rule + test gate
+    "backend/eval/preregistration-v7.md",  # v7: decision model 2 against 1, same pools
 )
 LEDGER = EVAL_DIR / "retrieval_ledger.jsonl"
 KS = (5, 8)

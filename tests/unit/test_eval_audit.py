@@ -20,6 +20,7 @@ from eval.audit import (
     render,
     run_audit,
     sample,
+    yes_no_row,
 )
 from eval.grade import TEXT_CAP
 from eval.sections import build_units
@@ -434,3 +435,11 @@ def test_cli_two_runs_need_both_lists_and_payloads(tmp_path, capsys):
     argv = ["--base-lists", str(tmp_path / "b.jsonl"), "--out", str(tmp_path / "a.jsonl")]
     assert audit.main(argv) == 2
     assert "--new-lists" in capsys.readouterr().out
+
+
+def test_a_yes_no_answer_is_recorded_and_shown_on_going_back():
+    a, b, c = ("q1", "a"), ("q1", "b"), ("q1", "c")
+    rows = [yes_no_row(a, True), yes_no_row(b, False), yes_no_row(c, None)]
+    assert [r.get("yes") for r in rows] == [True, False, None]
+    assert rows[2]["skip"] is True and not any("grade" in r for r in rows)
+    assert last_actions(rows) == {a: "yes", b: "no", c: "skip"}

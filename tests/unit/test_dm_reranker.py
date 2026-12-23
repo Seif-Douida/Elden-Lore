@@ -73,6 +73,14 @@ def test_request_body_is_pinned():
     }
 
 
+def test_only_the_model_id_changes_when_the_eval_names_another_model():
+    # v7 compares two decision models on one request; serving keeps the default.
+    base = build_request("q", ["a", "b"], ("yes",))
+    other = build_request("q", ["a", "b"], ("yes",), model="gemini-decision-2")
+    assert base["model"] == "gemini-decision-1" and other["model"] == "gemini-decision-2"
+    assert {**other, "model": base["model"]} == base
+
+
 def test_the_eval_sends_the_served_request():
     import core.dm_reranker as core
     import eval.decision_rerank as ev
